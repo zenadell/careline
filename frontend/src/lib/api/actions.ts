@@ -14,6 +14,32 @@ export const login = (email: string, password: string) => call<BLoginResult>("PO
 export const verifyMfa = (code: string) => call<{ ok: true }>("POST", "/auth/mfa/verify", { code });
 export const changePassword = (current_password: string, new_password: string) => call<{ ok: true }>("POST", "/auth/password", { current_password, new_password });
 export const logout = () => call<{ ok: true }>("POST", "/auth/logout");
+export const mfaSetup = () => call<{ secret: string; otpauth_uri: string }>("POST", "/auth/mfa/setup");
+export const mfaEnable = (code: string) => call<{ ok: true }>("POST", "/auth/mfa/enable", { code });
+
+/* ---------- Platform admin ---------- */
+
+export type FacilityAction = "approve" | "suspend" | "reject" | "reinstate";
+export type UserAction = "disable" | "enable" | "unlock";
+export const facilityAction = (id: string, action: FacilityAction) => call<unknown>("POST", `/admin/hospitals/${id}/${action}`);
+export const userAction = (id: string, action: UserAction) => call<unknown>("POST", `/admin/users/${id}/${action}`);
+export const verifyAuditChain = () => call<{ ok: boolean; entries: number; broken_at_id: number | null }>("GET", "/admin/audit/verify");
+
+/* ---------- Public facility sign-up ---------- */
+
+export interface FacilitySignupInput {
+  name: string;
+  facility_type: string;
+  address: string;
+  state: string;
+  lga: string;
+  phone: string;
+  email: string;
+  admin_full_name: string;
+  admin_email: string;
+  admin_password: string;
+}
+export const registerFacility = (input: FacilitySignupInput) => call<unknown>("POST", "/hospitals/register", input);
 
 /* ---------- Mother sign-in (one-time code) ---------- */
 

@@ -13,7 +13,7 @@ const BACKEND = process.env.CARELINE_API_URL ?? "http://127.0.0.1:8000";
 
 const FORWARDED = ["careline_session", "careline_csrf"];
 
-export async function backendGet<T>(path: string, opts: { portal: "hospital" | "mother"; allow404?: boolean } = { portal: "hospital" }): Promise<T> {
+export async function backendGet<T>(path: string, opts: { portal: "hospital" | "mother" | "admin"; allow404?: boolean } = { portal: "hospital" }): Promise<T> {
   const jar = await cookies();
   const cookie = FORWARDED.map((n) => (jar.get(n) ? `${n}=${jar.get(n)!.value}` : "")).filter(Boolean).join("; ");
   const ua = (await headers()).get("user-agent") ?? "";
@@ -24,12 +24,12 @@ export async function backendGet<T>(path: string, opts: { portal: "hospital" | "
   if (res.ok) return (await res.json()) as T;
 
   const err = await toApiError(res);
-  const login = opts.portal === "mother" ? "/mother/login" : "/login";
+  const login = opts.portal === "mother" ? "/mother/login" : opts.portal === "admin" ? "/admin/login" : "/login";
   // Not signed in, session expired, MFA still pending, or a password change is due → sign-in page.
   if (res.status === 401) redirect(`${login}?reason=${encodeURIComponent(err.message)}`);
   if (res.status === 403 && /password change/i.test(err.message)) redirect(`${login}?step=password`);
   // Signed in to the other portal (e.g. a mother's session on a hospital page), or lost facility access.
-  if (res.status === 403 && /facility|administrator|portal only/i.test(err.message)) {
+  if (res.status === 403 && /facility|administrator|admin|portal only/i.test(err.message)) {
     const reason = /portal only/i.test(err.message) ? "Please sign in to continue." : err.message;
     redirect(`${login}?reason=${encodeURIComponent(reason)}`);
   }

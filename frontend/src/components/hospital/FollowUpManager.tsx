@@ -45,7 +45,7 @@ export function FollowUpManager({
     <>
       <PageHeader title="Follow-up Management" description="Schedule automated CareLine voice calls and monitor follow-up queues" />
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-8 flex flex-col gap-gutter-md">
           <div role="tablist" aria-label="Follow-up queues" className="flex flex-wrap items-center gap-2 border-b border-outline-variant pb-3">
             {TABS.map((t) => {
@@ -59,7 +59,7 @@ export function FollowUpManager({
                   aria-selected={selected}
                   aria-controls="followup-panel"
                   onClick={() => setTab(t.key)}
-                  className={`px-3.5 py-2 rounded text-label-md font-label transition-colors duration-state-change ${selected ? "bg-primary text-on-primary" : "bg-surface-card border border-outline-variant text-on-surface hover:bg-soft-blush"}`}
+                  className={`px-3.5 py-2 rounded-full text-label-md font-label transition-colors duration-state-change ${selected ? "bg-primary text-on-primary" : "bg-surface-card border border-outline-variant text-on-surface hover:bg-soft-blush"}`}
                 >
                   {t.label} ({items.filter((i) => i.queue === t.key).length})
                 </button>
@@ -67,7 +67,7 @@ export function FollowUpManager({
             })}
           </div>
 
-          <div id="followup-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="bg-surface-card border border-outline-variant rounded-md overflow-hidden">
+          <div id="followup-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="cl-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead className="bg-surface-subtle border-b border-outline-variant">
@@ -134,7 +134,7 @@ export function FollowUpManager({
         </div>
 
         {canSchedule && (
-        <aside className="lg:col-span-4 bg-surface-card border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md" aria-label="Schedule follow-up">
+        <aside className="lg:col-span-4 cl-card p-5 flex flex-col gap-gutter-md" aria-label="Schedule follow-up">
           <header>
             <h2 className="font-headline text-headline-md text-on-surface">Schedule Follow-up Call</h2>
             <p className="text-body-sm text-text-secondary">Configure an automated CareLine voice check-in</p>

@@ -32,13 +32,13 @@ export function AlertNotes({ alert, canAct }: { alert: Alert; canAct: boolean })
   };
 
   return (
-    <article className="bg-surface-card border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+    <article className="cl-card p-5 flex flex-col gap-gutter-md">
       <h2 className="font-headline text-headline-sm text-on-surface">Response &amp; Resolution</h2>
 
       {alert.notes.length > 0 && (
         <ul className="flex flex-col gap-2" aria-label="Resolution notes">
           {alert.notes.map((n) => (
-            <li key={n} className="p-3 rounded bg-surface-subtle border border-outline-variant">
+            <li key={n} className="p-3 rounded-xl bg-surface-subtle border border-outline-variant">
               <p className="text-body-md text-on-surface whitespace-pre-wrap">{n}</p>
             </li>
           ))}

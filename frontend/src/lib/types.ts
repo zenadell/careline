@@ -233,6 +233,18 @@ export interface DashboardStats {
   avgCallDuration: string;
   medianAlertReview: string;
   recentCalls: { patientName: string; purpose: string; time: string; outcome: Labelled }[];
+  /** Data for the dashboard charts (all computed from real records). */
+  charts: {
+    /** a = check-in calls attempted, b = calls answered. */
+    days: { label: string; a: number; b: number; highlight?: boolean }[];
+    weeks: { label: string; a: number; b: number; highlight?: boolean }[];
+    answeredLast7: number;
+    /** % change in answered calls vs the 7 days before; null when there is nothing to compare. */
+    answeredTrend: number | null;
+    dueToday: number;
+    trimesters: { t1: number; t2: number; t3: number; postnatal: number };
+    languages: { label: string; short: string; value: number }[];
+  };
 }
 
 export interface ReportsData {

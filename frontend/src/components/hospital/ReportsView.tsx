@@ -1,21 +1,23 @@
 "use client";
 
 import { useState } from "react";
+import { motion } from "motion/react";
+import { Segmented } from "@/components/dashboard/widgets";
+import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { field } from "@/components/ui/button";
 import type { ReportsData } from "@/lib/types";
 
 const barColor = { primary: "bg-primary", "secondary-berry": "bg-secondary-berry", "berry-accent": "bg-berry-accent", warning: "bg-warning" } as const;
 const OPTIONS = [
-  { key: "30d", label: "Last 30 Days" },
-  { key: "7d", label: "Last 7 Days" },
-  { key: "qtd", label: "Last 90 Days" },
+  { value: "7d", label: "7 days" },
+  { value: "30d", label: "30 days" },
+  { value: "qtd", label: "90 days" },
 ];
 
 export function ReportsView({ reports }: { reports: Record<string, ReportsData> }) {
   const [range, setRange] = useState("30d");
   const r = reports[range];
-  const card = "bg-surface-card border border-outline-variant rounded-md";
+  const card = "cl-card";
 
   return (
     <>
@@ -23,36 +25,41 @@ export function ReportsView({ reports }: { reports: Record<string, ReportsData> 
         title="Reports & Analytics"
         description="Call completion, alert triage and facility activity, worked out from your facility's calls, follow-ups and alerts"
         actions={
-          <select aria-label="Date range" value={range} onChange={(e) => setRange(e.target.value)} className={`${field} w-auto bg-surface-card`}>
-            {OPTIONS.map((o) => (
-              <option key={o.key} value={o.key}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+<Segmented label="Date range" value={range} onChange={setRange} options={OPTIONS} />
         }
       />
 
-      <section aria-label="Key metrics" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-md">
+      <section aria-label="Key metrics" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
         {[
-          { label: "Call Completion Rate", m: r.completionRate, v: "text-primary", d: "text-on-success-container" },
-          { label: "Patient Response Rate", m: r.responseRate, v: "text-on-surface", d: "text-text-secondary" },
-          { label: "Missed Follow-ups", m: r.missedFollowUps, v: "text-on-warning-container", d: "text-text-secondary" },
-          { label: "Median Alert Resolution", m: r.medianResolution, v: "text-on-surface", d: "text-text-secondary" },
-        ].map(({ label, m, v, d }) => (
-          <article key={label} className={`${card} p-gutter-md flex flex-col gap-1`}>
-            <span className="font-label text-label-md text-text-secondary">{label}</span>
-            <div className={`font-headline text-display-lg tabular-nums ${v}`}>{m.value}</div>
-            <span className={`text-body-sm ${d}`}>{m.detail}</span>
-          </article>
+          { label: "Call completion", icon: "task_alt", m: r.completionRate },
+          { label: "Patient response", icon: "record_voice_over", m: r.responseRate },
+          { label: "Missed follow-ups", icon: "phone_missed", m: r.missedFollowUps },
+          { label: "Median alert resolution", icon: "timer", m: r.medianResolution },
+        ].map(({ label, icon, m }, i) => (
+          <motion.article
+            key={label}
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: i * 0.05, ease: [0.2, 0, 0, 1] }}
+            className={`${i === 0 ? "cl-card cl-card-hero" : card} p-5 flex flex-col gap-3`}
+          >
+            <span className={`cl-icon-tile ${i === 0 ? "!border-white/25 bg-white/10 text-white" : "text-primary bg-soft-blush/60"}`}>
+              <Icon name={icon} size={22} />
+            </span>
+            <span className={`font-label text-label-md ${i === 0 ? "text-white/80" : "text-text-secondary"}`}>{label}</span>
+            <motion.div key={range + m.value} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="font-headline text-[30px] leading-9 tabular-nums">
+              {m.value}
+            </motion.div>
+            <span className={`text-body-sm ${i === 0 ? "text-white/75" : "text-text-secondary"}`}>{m.detail}</span>
+          </motion.article>
         ))}
       </section>
       <p className="text-body-sm text-text-secondary -mt-gutter-sm">A higher alert count is not by itself evidence of better or worse care; interpret alongside clinician review outcomes.</p>
 
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
-        <article className={`lg:col-span-6 ${card} p-gutter-lg flex flex-col gap-gutter-md`}>
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        <article className={`lg:col-span-6 ${card} p-5 flex flex-col gap-gutter-md`}>
           <header>
-            <h2 className="font-headline text-headline-md text-on-surface">Alert Categories ({r.range})</h2>
+            <h2 className="font-headline text-[17px] leading-6 text-on-surface">Alert Categories ({r.range})</h2>
             <p className="text-body-sm text-text-secondary">Breakdown of clinician-approved rules triggered</p>
           </header>
           <ul className="flex flex-col gap-3.5">
@@ -66,7 +73,7 @@ export function ReportsView({ reports }: { reports: Record<string, ReportsData> 
                   </span>
                 </div>
                 <div className="w-full h-3 rounded-full bg-surface-subtle overflow-hidden" role="presentation">
-                  <div className={`h-full rounded-full ${barColor[c.color]}`} style={{ width: `${c.percent}%` }} />
+                  <motion.div className={`h-full rounded-full ${barColor[c.color]}`} initial={{ width: 0 }} animate={{ width: `${c.percent}%` }} transition={{ duration: 0.8, ease: [0.2, 0, 0, 1] }} />
                 </div>
               </li>
             ))}
@@ -75,7 +82,7 @@ export function ReportsView({ reports }: { reports: Record<string, ReportsData> 
 
         <article className={`lg:col-span-6 ${card} overflow-hidden flex flex-col`}>
           <header className="px-gutter-lg py-gutter-md border-b border-outline-variant">
-            <h2 className="font-headline text-headline-md text-on-surface">Facility-Level Activity</h2>
+            <h2 className="font-headline text-[17px] leading-6 text-on-surface">Facility-Level Activity</h2>
             <p className="text-body-sm text-text-secondary">Voice follow-up volume and resolution speed</p>
           </header>
           <div className="overflow-x-auto">

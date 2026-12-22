@@ -23,7 +23,7 @@ export function CallHistory({ calls, initialSelectedId }: { calls: CallRecord[];
     <>
       <PageHeader title="Calls & Conversation History" description="Review inbound & outbound voice interactions, AI-extracted symptoms, and clinician rule evaluations" />
 
-      <section className="bg-surface-card border border-outline-variant rounded-md overflow-hidden">
+      <section className="cl-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead className="bg-surface-subtle border-b border-outline-variant">
@@ -74,14 +74,14 @@ export function CallHistory({ calls, initialSelectedId }: { calls: CallRecord[];
       </section>
 
       {call && !call.detailLoaded && (
-        <p role="status" className="p-gutter-lg rounded-md border border-outline-variant bg-surface-card text-body-md text-text-secondary text-center">
+        <p role="status" className="p-5 cl-card text-body-md text-text-secondary text-center">
           Loading the conversation…
         </p>
       )}
 
       {call && call.detailLoaded && (
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start" aria-label={`Call with ${call.patientName}`}>
-          <article className="lg:col-span-6 bg-surface-card border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start" aria-label={`Call with ${call.patientName}`}>
+          <article className="lg:col-span-6 cl-card p-5 flex flex-col gap-gutter-md">
             <header className="flex items-center justify-between border-b border-outline-variant pb-3 gap-2">
               <div>
                 <h2 className="font-headline text-headline-md text-on-surface">Conversation Transcript</h2>
@@ -89,12 +89,12 @@ export function CallHistory({ calls, initialSelectedId }: { calls: CallRecord[];
                   {call.patientName} • {call.channel}
                 </p>
               </div>
-              <span className="font-mono text-mono-sm px-2 py-1 rounded bg-surface-subtle text-on-surface">{call.duration}</span>
+              <span className="font-mono text-mono-sm px-2 py-1 rounded-full bg-surface-subtle text-on-surface">{call.duration}</span>
             </header>
             <div className="flex flex-col gap-3">
               {call.transcript.length === 0 && <p className="text-body-md text-text-secondary">No transcript was recorded for this call.</p>}
               {call.transcript.map((l, i) => (
-                <div key={i} className={`p-3 rounded ${l.flagged ? "bg-critical-container/50 border border-critical/30" : l.speaker === "patient" ? "bg-soft-blush/50 border border-outline-variant" : "bg-surface-subtle"}`}>
+                <div key={i} className={`p-3 rounded-xl ${l.flagged ? "bg-critical-container/50 border border-critical/30" : l.speaker === "patient" ? "bg-soft-blush/50 border border-outline-variant" : "bg-surface-subtle"}`}>
                   <div className={`font-label text-label-sm mb-1 ${l.flagged ? "text-on-critical-container" : l.speaker === "patient" ? "text-dark-wine" : "text-primary"}`}>
                     {l.label} • {l.time}
                   </div>
@@ -104,13 +104,13 @@ export function CallHistory({ calls, initialSelectedId }: { calls: CallRecord[];
             </div>
           </article>
 
-          <article className="lg:col-span-6 bg-surface-card border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <article className="lg:col-span-6 cl-card p-5 flex flex-col gap-gutter-md">
             <header className="flex items-center justify-between border-b border-outline-variant pb-3 gap-2">
               <div>
                 <h2 className="font-headline text-headline-md text-on-surface">Structured Clinical Review</h2>
                 <p className="text-body-sm text-text-secondary">AI-extracted findings for clinician-approved rule evaluation</p>
               </div>
-              <span className="px-2.5 py-1 rounded bg-soft-blush text-on-soft-blush font-mono text-mono-sm whitespace-nowrap">Confidence: {call.confidence}%</span>
+              <span className="px-2.5 py-1 rounded-full bg-soft-blush text-on-soft-blush font-mono text-mono-sm whitespace-nowrap">Confidence: {call.confidence}%</span>
             </header>
             <div className="flex flex-col gap-gutter-md">
               <div>
@@ -129,12 +129,12 @@ export function CallHistory({ calls, initialSelectedId }: { calls: CallRecord[];
                 </div>
               </div>
               {call.rule ? (
-                <div className="p-3.5 rounded border border-critical/30 bg-critical-container/40 flex flex-col gap-1">
+                <div className="p-3.5 rounded-xl border border-critical/30 bg-critical-container/40 flex flex-col gap-1">
                   <div className="font-label text-label-md text-on-critical-container">Clinical Rule Result: {call.rule.code} Triggered</div>
                   <p className="text-body-sm text-on-surface">{call.rule.text}</p>
                 </div>
               ) : (
-                <div className="p-3.5 rounded border border-outline-variant bg-surface-subtle">
+                <div className="p-3.5 rounded-xl border border-outline-variant bg-surface-subtle">
                   <div className="font-label text-label-md text-on-surface">Clinical Rule Result: No rule triggered</div>
                   <p className="text-body-sm text-text-secondary">No rule was triggered in this check-in. This is not proof that the patient is medically safe.</p>
                 </div>

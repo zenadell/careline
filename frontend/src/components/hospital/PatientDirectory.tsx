@@ -79,7 +79,7 @@ export function PatientDirectory({
         }
       />
 
-      <section aria-label="Search and filters" className="bg-surface-card border border-outline-variant rounded-md p-gutter-md flex flex-wrap items-center gap-gutter-md">
+      <section aria-label="Search and filters" className="cl-card p-gutter-md flex flex-wrap items-center gap-gutter-md">
         <div className="relative flex-1 min-w-[220px]">
           <Icon name="search" size={18} className="text-text-secondary absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -105,7 +105,7 @@ export function PatientDirectory({
         </select>
       </section>
 
-      <section className="bg-surface-card border border-outline-variant rounded-md overflow-hidden">
+      <section className="cl-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead className="bg-surface-subtle border-b border-outline-variant">
@@ -162,7 +162,7 @@ export function PatientDirectory({
             Showing {from}–{to} of {filtered.length} patients
           </span>
           <nav aria-label="Pagination" className="flex items-center gap-1">
-            <button type="button" disabled={current === 1} onClick={() => setPage(current - 1)} className="px-3 py-1.5 rounded border border-outline-variant bg-surface-card text-on-surface hover:bg-soft-blush disabled:opacity-50 disabled:pointer-events-none text-label-md font-label">
+            <button type="button" disabled={current === 1} onClick={() => setPage(current - 1)} className="px-3.5 py-1.5 rounded-full border border-outline-variant bg-surface-card text-on-surface hover:bg-soft-blush disabled:opacity-50 disabled:pointer-events-none text-label-md font-label">
               Previous
             </button>
             {Array.from({ length: pages }, (_, i) => i + 1).map((n) => (
@@ -171,12 +171,12 @@ export function PatientDirectory({
                 type="button"
                 aria-current={n === current ? "page" : undefined}
                 onClick={() => setPage(n)}
-                className={`px-3 py-1.5 rounded text-label-md font-label tabular-nums ${n === current ? "bg-primary text-on-primary" : "border border-outline-variant bg-surface-card text-on-surface hover:bg-soft-blush"}`}
+                className={`px-3 py-1.5 rounded-full text-label-md font-label tabular-nums ${n === current ? "bg-primary text-on-primary" : "border border-outline-variant bg-surface-card text-on-surface hover:bg-soft-blush"}`}
               >
                 {n}
               </button>
             ))}
-            <button type="button" disabled={current === pages} onClick={() => setPage(current + 1)} className="px-3 py-1.5 rounded border border-outline-variant bg-surface-card text-on-surface hover:bg-soft-blush disabled:opacity-50 disabled:pointer-events-none text-label-md font-label">
+            <button type="button" disabled={current === pages} onClick={() => setPage(current + 1)} className="px-3.5 py-1.5 rounded-full border border-outline-variant bg-surface-card text-on-surface hover:bg-soft-blush disabled:opacity-50 disabled:pointer-events-none text-label-md font-label">
               Next
             </button>
           </nav>
@@ -247,7 +247,7 @@ function RegisterDialog({ open, onClose }: { open: boolean; onClose: () => void 
         }}
       >
         {error && (
-          <p role="alert" className="p-3 rounded bg-critical-container text-on-critical-container text-body-sm">
+          <p role="alert" className="p-3 rounded-xl bg-critical-container text-on-critical-container text-body-sm">
             {error.message}
           </p>
         )}

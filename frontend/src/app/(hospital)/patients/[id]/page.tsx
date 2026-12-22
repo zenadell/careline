@@ -29,7 +29,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
   if (!p) notFound();
   const canCall = me.permissions.includes("followups:write") && p.status.tone !== "neutral" && !!p.consentFlags?.automated_calls;
   const initials = p.name.split(" ").map((n) => n[0]).slice(0, 2).join("");
-  const card = "bg-surface-card border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md";
+  const card = "cl-card p-5 flex flex-col gap-gutter-md";
   const lbl = "font-label text-label-sm text-text-secondary";
 
   return (
@@ -38,7 +38,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
         <Link href="/patients" className="text-primary hover:underline">Patients</Link> / {p.name}
       </nav>
 
-      <section className="bg-surface-card border border-outline-variant rounded-md p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+      <section className="cl-card p-5 flex flex-wrap items-center justify-between gap-gutter-md">
         <div className="flex items-center gap-gutter-md">
           <div className="w-14 h-14 rounded-full bg-primary text-on-primary flex items-center justify-center text-headline-md font-headline shrink-0">{initials}</div>
           <div>
@@ -53,7 +53,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-gutter-lg">
+        <div className="flex flex-wrap items-center gap-5">
           <div>
             <div className={lbl}>Phone Number</div>
             <div className="font-mono text-mono-md text-on-surface">{p.phone}</div>
@@ -70,7 +70,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
         </div>
       </section>
 
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-4 flex flex-col gap-gutter-md">
           <article className={card}>
             <h2 className="font-headline text-headline-sm text-on-surface border-b border-outline-variant pb-2">Personal &amp; Contact Information</h2>
@@ -130,7 +130,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
               <h2 className="font-headline text-headline-md text-on-surface">Patient Activity Timeline</h2>
               <p className="text-body-sm text-text-secondary">Chronological record of voice calls, reported symptoms, alerts, and staff actions</p>
             </div>
-            <span className="font-label text-label-sm px-2.5 py-1 rounded bg-soft-blush text-on-soft-blush">All Events ({p.timeline.length})</span>
+            <span className="font-label text-label-sm px-2.5 py-1 rounded-full bg-soft-blush text-on-soft-blush">All Events ({p.timeline.length})</span>
           </header>
           {p.timeline.length === 0 && <p className="text-body-md text-text-secondary">No activity recorded yet. Schedule a follow-up to start monitoring.</p>}
           <ol className="flex flex-col gap-gutter-md">
@@ -141,7 +141,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
                   <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${s.chip}`}>
                     <Icon name={s.icon} size={18} />
                   </div>
-                  <div className={`flex-1 p-3.5 rounded border flex flex-col gap-1.5 ${s.card}`}>
+                  <div className={`flex-1 p-3.5 rounded-xl border flex flex-col gap-1.5 ${s.card}`}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className={`font-label text-label-lg ${e.kind === "alert" ? "text-on-critical-container" : "text-on-surface"}`}>{e.title}</span>
                       <span className="font-mono text-mono-sm text-text-secondary">{e.when}</span>

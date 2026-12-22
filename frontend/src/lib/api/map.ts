@@ -35,6 +35,17 @@ export function fmtDate(isoDate: string | null | undefined): string {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "2-digit", month: "short", year: "numeric" }).format(new Date(`${isoDate.slice(0, 10)}T00:00:00Z`));
 }
 
+/** "Tuesday, 22 December 2026" in Lagos. */
+export function longDateLagos(): string {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date());
+}
+
+/** "Good morning" / "Good afternoon" / "Good evening" by Lagos time. */
+export function greetingLagos(): string {
+  const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "numeric", hour12: false }).format(new Date()));
+  return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+}
+
 /** Today's date in Lagos as yyyy-mm-dd. */
 export function todayLagos(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());

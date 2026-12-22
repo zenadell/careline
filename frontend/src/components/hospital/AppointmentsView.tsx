@@ -59,9 +59,9 @@ export function AppointmentsView({ items: initial, totals, available = true }: {
         title="Appointments & Reminders"
         description="Coordinate antenatal clinic visits, voice reminders, and missed-visit rescheduling"
         actions={
-          <div className="inline-flex rounded border border-outline-variant bg-surface-card p-0.5" role="group" aria-label="View">
+          <div className="inline-flex rounded-full border border-outline-variant bg-surface-card p-1" role="group" aria-label="View">
             {(["list", "calendar"] as const).map((v) => (
-              <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={`px-3 py-1.5 rounded text-label-md font-label ${view === v ? "bg-primary text-on-primary" : "text-on-surface hover:bg-soft-blush"}`}>
+              <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={`px-3 py-1.5 rounded-full text-label-md font-label ${view === v ? "bg-primary text-on-primary" : "text-on-surface hover:bg-soft-blush"}`}>
                 {v === "list" ? "List View" : "Calendar View"}
               </button>
             ))}
@@ -70,7 +70,7 @@ export function AppointmentsView({ items: initial, totals, available = true }: {
       />
 
       {!available && (
-        <div role="status" className="p-3.5 rounded-md border border-outline-variant bg-soft-blush flex items-start gap-3">
+        <div role="status" className="p-3.5 rounded-2xl border border-outline-variant bg-soft-blush flex items-start gap-3">
           <Icon name="info" className="text-primary mt-0.5 shrink-0" />
           <p className="text-body-sm text-on-soft-blush">
             Facility-wide appointments are not available from the server yet. Each patient&apos;s antenatal contacts are listed on their profile page.
@@ -87,7 +87,7 @@ export function AppointmentsView({ items: initial, totals, available = true }: {
               type="button"
               aria-selected={group === g.key}
               onClick={() => setGroup(g.key)}
-              className={`px-3.5 py-2 rounded text-label-md font-label ${group === g.key ? "bg-primary text-on-primary" : "bg-surface-card border border-outline-variant text-on-surface hover:bg-soft-blush"}`}
+              className={`px-3.5 py-2 rounded-full text-label-md font-label ${group === g.key ? "bg-primary text-on-primary" : "bg-surface-card border border-outline-variant text-on-surface hover:bg-soft-blush"}`}
             >
               {g.label} ({totals[g.key]})
             </button>
@@ -95,17 +95,17 @@ export function AppointmentsView({ items: initial, totals, available = true }: {
         </div>
       )}
 
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
-        <article className={`${view === "calendar" ? "lg:col-span-12" : "lg:col-span-4"} bg-surface-card border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md`}>
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <article className={`${view === "calendar" ? "lg:col-span-12" : "lg:col-span-4"} cl-card p-5 flex flex-col gap-gutter-md`}>
           <header className="flex items-center justify-between">
             <h2 className="font-headline text-headline-sm text-on-surface">
               {MONTHS[month.m]} {month.y}
             </h2>
             <div className="flex items-center gap-1">
-              <button type="button" aria-label="Previous month" onClick={() => shift(-1)} className="w-8 h-8 rounded border border-outline-variant flex items-center justify-center hover:bg-soft-blush">
+              <button type="button" aria-label="Previous month" onClick={() => shift(-1)} className="w-8 h-8 rounded-full border border-outline-variant flex items-center justify-center hover:bg-soft-blush">
                 <Icon name="chevron_left" size={18} />
               </button>
-              <button type="button" aria-label="Next month" onClick={() => shift(1)} className="w-8 h-8 rounded border border-outline-variant flex items-center justify-center hover:bg-soft-blush">
+              <button type="button" aria-label="Next month" onClick={() => shift(1)} className="w-8 h-8 rounded-full border border-outline-variant flex items-center justify-center hover:bg-soft-blush">
                 <Icon name="chevron_right" size={18} />
               </button>
             </div>
@@ -139,7 +139,7 @@ export function AppointmentsView({ items: initial, totals, available = true }: {
         </article>
 
         {view === "list" && (
-          <article className="lg:col-span-8 bg-surface-card border border-outline-variant rounded-md overflow-hidden">
+          <article className="lg:col-span-8 cl-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead className="bg-surface-subtle border-b border-outline-variant">

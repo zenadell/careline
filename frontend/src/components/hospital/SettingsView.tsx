@@ -29,7 +29,7 @@ export function SettingsView({
   const [invited, setInvited] = useState<{ email: string; password: string | null; note: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const { toast, node } = useToast();
-  const card = "bg-surface-card border border-outline-variant rounded-md";
+  const card = "cl-card";
 
   const change = async (s: StaffMember, input: { role?: BRole; is_active?: boolean }, done: string) => {
     setBusy(s.id);
@@ -58,7 +58,7 @@ export function SettingsView({
         }
       />
 
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-7 flex flex-col gap-gutter-md">
           <article id="team" className={`${card} overflow-hidden`}>
             <header className="px-gutter-lg py-gutter-md border-b border-outline-variant flex items-center justify-between gap-2">
@@ -130,7 +130,7 @@ export function SettingsView({
             </div>
           </article>
 
-          <article className={`${card} p-gutter-lg flex flex-col gap-3`}>
+          <article className={`${card} p-5 flex flex-col gap-3`}>
             <h2 className="font-headline text-headline-sm text-on-surface">Security &amp; Audit Information</h2>
             <p className="text-body-sm text-text-secondary">
               Patient phone numbers, addresses, call summaries and transcripts are encrypted at rest. Every view and change of patient data is written to the facility audit log.
@@ -139,7 +139,7 @@ export function SettingsView({
         </div>
 
         <div className="lg:col-span-5 flex flex-col gap-gutter-md">
-          <article id="facility" className={`${card} p-gutter-lg flex flex-col gap-gutter-md`}>
+          <article id="facility" className={`${card} p-5 flex flex-col gap-gutter-md`}>
             <h2 className="font-headline text-headline-sm text-on-surface border-b border-outline-variant pb-2">Facility Profile &amp; Voice Config</h2>
             <dl className="flex flex-col gap-gutter-sm">
               {[
@@ -171,7 +171,7 @@ export function SettingsView({
           <div className="flex flex-col gap-gutter-md">
             <p className="text-body-md text-on-surface">{invited.email} can now sign in.</p>
             {invited.password && (
-              <div className="p-3 rounded bg-surface-subtle border border-outline-variant flex flex-col gap-1">
+              <div className="p-3 rounded-xl bg-surface-subtle border border-outline-variant flex flex-col gap-1">
                 <span className="font-label text-label-sm text-text-secondary">Temporary password (shown only once)</span>
                 <code className="font-mono text-mono-md text-on-surface break-all select-all">{invited.password}</code>
               </div>

@@ -116,6 +116,9 @@
   --color-lilac-soft: #efe6fb;
   --color-sky-soft: #e6eefb;
   --color-glow: rgba(109, 16, 43, 0.35);
+  /* Dashboard canvas behind the floating cards (hospital + admin portals) */
+  --color-canvas: #f3eef0;
+  --color-canvas-raised: #f9f6f7;
 
   --ease-state-change: ease-out;
   --ease-surface-enter: cubic-bezier(0.2, 0, 0, 1);
@@ -126,6 +129,32 @@
 @utility duration-state-change { transition-duration: 120ms; }
 @utility duration-surface-enter { transition-duration: 220ms; }
 @utility duration-surface-exit { transition-duration: 150ms; }
+
+/* Dashboard card: large radius, hairline edge, soft wine-tinted depth. */
+@utility cl-card {
+  background-color: var(--color-surface-card);
+  border-radius: 24px;
+  border: 1px solid color-mix(in srgb, var(--color-outline-variant) 70%, transparent);
+  box-shadow: 0 1px 2px rgba(74, 11, 32, 0.04), 0 18px 40px -32px var(--color-glow);
+}
+/* The one highlighted card per view (like the template's coloured tile). */
+@utility cl-card-hero {
+  border-radius: 24px;
+  color: #fff;
+  background: radial-gradient(120% 140% at 100% 0%, #b83259 0%, transparent 55%), linear-gradient(135deg, #6d102b 0%, #8f1d3d 100%);
+  box-shadow: 0 22px 44px -22px rgba(109, 16, 43, 0.6);
+}
+/* Square icon tile used on stat cards. */
+@utility cl-icon-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  border: 1px solid var(--color-outline-variant);
+  background-color: var(--color-surface-card);
+}
 
 /*
  * Dark theme: a mature plum-night palette. Every token is redefined, so all
@@ -146,6 +175,8 @@
   --color-surface: #140c10;
   --color-on-surface: #f1e6ea;
   --color-surface-card: #1f1418;
+  --color-canvas: #0f090c;
+  --color-canvas-raised: #170f13;
   --color-on-surface-card: #f1e6ea;
   --color-surface-subtle: #281a20;
   --color-on-surface-subtle: #f1e6ea;

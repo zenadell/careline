@@ -1,6 +1,8 @@
 import { Suspense } from "react";
-import { HospitalShell } from "@/components/hospital/HospitalShell";
+import { AppShell } from "@/components/dashboard/AppShell";
+import { ShellFallback } from "@/components/dashboard/ShellFallback";
 import { getCurrentUser, getFacilities, getOpenAlertCount } from "@/lib/api";
+import { greetingLagos, longDateLagos } from "@/lib/api/map";
 
 /** Shows a signed-in person's own data, so it waits for the backend (no static shell). */
 export const instant = false;
@@ -8,21 +10,23 @@ export const instant = false;
 async function Shell({ children }: { children: React.ReactNode }) {
   const [user, facilities, alertCount] = await Promise.all([getCurrentUser(), getFacilities(), getOpenAlertCount()]);
   return (
-    <HospitalShell user={user} facilities={facilities} alertCount={alertCount}>
+    <AppShell
+      portal="hospital"
+      user={{ name: user.name, initials: user.initials, role: user.role }}
+      greeting={greetingLagos()}
+      today={longDateLagos()}
+      counts={{ alerts: alertCount }}
+      facilities={facilities}
+      facilityId={user.facilityId}
+    >
       {children}
-    </HospitalShell>
+    </AppShell>
   );
 }
 
 export default function HospitalLayout({ children }: { children: React.ReactNode }) {
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen flex items-center justify-center bg-surface" role="status">
-          <span className="font-label text-label-lg text-text-secondary animate-pulse">Loading CareLine…</span>
-        </div>
-      }
-    >
+    <Suspense fallback={<ShellFallback />}>
       <Shell>{children}</Shell>
     </Suspense>
   );

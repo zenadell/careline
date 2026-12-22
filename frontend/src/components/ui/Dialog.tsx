@@ -31,7 +31,7 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby={titleId}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-surface-card rounded-lg border border-outline-variant p-gutter-lg flex flex-col gap-gutter-md shadow-[0_1px_3px_rgba(74,11,32,0.05)]"
+        className="w-full max-w-md bg-surface-card rounded-lg border border-outline-variant p-5 flex flex-col gap-gutter-md shadow-[0_1px_3px_rgba(74,11,32,0.05)]"
       >
         <header className="flex items-start justify-between gap-2">
           <h2 id={titleId} className="font-headline text-headline-md text-on-surface">

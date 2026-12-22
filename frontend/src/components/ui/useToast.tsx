@@ -20,7 +20,7 @@ export function useToast() {
     <div
       role={msg.kind === "error" ? "alert" : "status"}
       aria-live={msg.kind === "error" ? "assertive" : "polite"}
-      className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] flex items-center gap-2 px-gutter-md py-3 rounded-md shadow-[0_1px_3px_rgba(74,11,32,0.05)] ${
+      className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] flex items-center gap-2 px-gutter-md py-3 rounded-full shadow-[0_14px_30px_-14px_var(--color-glow)] ${
         msg.kind === "error" ? "bg-critical text-on-critical" : "bg-dark-wine text-on-dark-wine"
       }`}
     >

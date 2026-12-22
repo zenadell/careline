@@ -8,7 +8,7 @@ import { button } from "@/components/ui/button";
 export default function HospitalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   const denied = /role cannot|permission/i.test(error.message);
   return (
-    <div role="alert" className="bg-surface-card border border-outline-variant rounded-md p-gutter-xl flex flex-col items-center gap-gutter-md text-center">
+    <div role="alert" className="cl-card p-gutter-xl flex flex-col items-center gap-gutter-md text-center">
       <Icon name={denied ? "lock" : "cloud_off"} size={36} className="text-primary" />
       <h1 className="font-headline text-headline-md text-on-surface">{denied ? "Your role can't open this page" : "This page couldn't load"}</h1>
       <p className="text-body-md text-text-secondary max-w-md">

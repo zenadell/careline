@@ -19,7 +19,7 @@ export default async function AlertsPage() {
     <>
       <PageHeader title="Clinical Alert Centre" description="Early-warning triage queue based on patient-reported symptoms" />
 
-      <div className="p-3.5 rounded-md border border-outline-variant bg-soft-blush flex items-start gap-3">
+      <div className="p-3.5 rounded-2xl border border-outline-variant bg-soft-blush flex items-start gap-3">
         <Icon name="verified_user" className="text-primary mt-0.5 shrink-0" />
         <p className="text-body-sm text-on-soft-blush">
           <strong>Clinical Decision Support:</strong> CareLine AI extracts reported symptoms from voice calls to support review. All alerts are triggered by clinician-approved rules and require healthcare worker assessment—not an autonomous AI diagnosis. A &quot;Routine / No Current Alert&quot; status means no rule was triggered in the latest check-in, not proof that a patient is medically safe.
@@ -27,21 +27,21 @@ export default async function AlertsPage() {
       </div>
 
       <section aria-label="Alert summary" className="grid grid-cols-1 md:grid-cols-3 gap-gutter-md">
-        <div className="p-gutter-md rounded-md border border-critical/30 bg-critical-container/50 flex items-center justify-between">
+        <div className="p-gutter-md rounded-2xl border border-critical/30 bg-critical-container/50 flex items-center justify-between">
           <div>
             <div className="font-label text-label-md text-on-critical-container">Critical / Urgent</div>
             <div className="font-headline text-headline-lg text-on-critical-container tabular-nums">{critical}</div>
           </div>
           <Icon name="emergency" size={28} className="text-critical" />
         </div>
-        <div className="p-gutter-md rounded-md border border-warning/30 bg-warning-container/60 flex items-center justify-between">
+        <div className="p-gutter-md rounded-2xl border border-warning/30 bg-warning-container/60 flex items-center justify-between">
           <div>
             <div className="font-label text-label-md text-on-warning-container">Requires Clinical Review</div>
             <div className="font-headline text-headline-lg text-on-warning-container tabular-nums">{review}</div>
           </div>
           <Icon name="rate_review" size={28} className="text-on-warning-container" />
         </div>
-        <div className="p-gutter-md rounded-md border border-outline-variant bg-surface-card flex items-center justify-between">
+        <div className="p-gutter-md cl-card flex items-center justify-between">
           <div>
             <div className="font-label text-label-md text-text-secondary">Routine / No Current Alert</div>
             <div className="font-headline text-headline-lg text-on-surface tabular-nums">{dash.routineNoAlert}</div>
@@ -52,12 +52,12 @@ export default async function AlertsPage() {
 
       <section aria-label="Alerts" className="flex flex-col gap-gutter-md">
         {alerts.length === 0 && (
-          <p className="p-gutter-lg rounded-md border border-outline-variant bg-surface-card text-body-md text-text-secondary text-center">No open alerts right now.</p>
+          <p className="p-5 cl-card text-body-md text-text-secondary text-center">No open alerts right now.</p>
         )}
         {alerts.map((a) => {
           const crit = a.level === "critical";
           return (
-            <article key={a.id} className={`bg-surface-card border rounded-md p-gutter-lg flex flex-col gap-gutter-md ${crit ? "border-critical/40" : "border-outline-variant"}`}>
+            <article key={a.id} className={`cl-card p-5 transition-transform hover:-translate-y-0.5 flex flex-col gap-gutter-md ${crit ? "border-critical/40" : "border-outline-variant"}`}>
               <div className="flex flex-wrap items-start justify-between gap-gutter-sm">
                 <div className="flex flex-wrap items-center gap-3">
                   <Pill tone={crit ? "critical" : "warning"} className="px-2.5 py-1">

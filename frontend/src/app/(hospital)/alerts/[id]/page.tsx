@@ -20,7 +20,7 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
   if (!alert) notFound();
   const me = await getCurrentUser();
   const crit = alert.level === "critical";
-  const card = "bg-surface-card border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md";
+  const card = "cl-card p-5 flex flex-col gap-gutter-md";
   const lbl = "font-label text-label-sm text-text-secondary";
 
   return (
@@ -29,7 +29,7 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
         <Link href="/alerts" className="text-primary hover:underline">Clinical Alerts</Link> / {alert.ref}
       </nav>
 
-      <section className={`p-gutter-lg rounded-md border flex flex-wrap items-center justify-between gap-gutter-md ${crit ? "border-critical/40 bg-critical-container/50" : "border-warning/40 bg-warning-container/50"}`}>
+      <section className={`p-5 rounded-2xl border flex flex-wrap items-center justify-between gap-gutter-md ${crit ? "border-critical/40 bg-critical-container/50" : "border-warning/40 bg-warning-container/50"}`}>
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-label-sm font-label ${crit ? "bg-critical text-on-critical" : "bg-warning text-on-warning"}`}>
@@ -52,7 +52,7 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
         )}
       </section>
 
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-7 flex flex-col gap-gutter-md">
           <article className={card}>
             <h2 className="font-headline text-headline-md text-on-surface">Why This Alert Was Raised</h2>
@@ -64,7 +64,7 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
                 </span>
               ))}
             </div>
-            <div className="p-3 rounded bg-surface-subtle border border-outline-variant">
+            <div className="p-3 rounded-xl bg-surface-subtle border border-outline-variant">
               <div className="font-label text-label-sm text-on-surface">Clinical Rule Reference</div>
               <div className="font-mono text-mono-md text-on-surface">
                 {alert.ruleCode} • {alert.ruleProtocol}
@@ -84,7 +84,7 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
             </div>
             {alert.excerpt.length === 0 && <p className="text-body-md text-text-secondary">{alert.callSummary}</p>}
             {alert.excerpt.map((l) => (
-              <div key={l.label + l.time} className={`p-3 rounded ${l.flagged ? "bg-critical-container/40 border border-critical/30" : "bg-surface-subtle"}`}>
+              <div key={l.label + l.time} className={`p-3 rounded-xl ${l.flagged ? "bg-critical-container/40 border border-critical/30" : "bg-surface-subtle"}`}>
                 <div className={`font-label text-label-sm mb-1 ${l.flagged ? "text-on-critical-container" : "text-primary"}`}>
                   {l.label} • {l.time}
                 </div>
@@ -95,7 +95,7 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
         </div>
 
         <div className="lg:col-span-5 flex flex-col gap-gutter-md">
-          <article className="bg-surface-card border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-3">
+          <article className="cl-card p-5 flex flex-col gap-3">
             <h2 className="font-headline text-headline-sm text-on-surface border-b border-outline-variant pb-2">Patient &amp; Location Details</h2>
             <dl className="grid grid-cols-1 gap-2.5">
               <div>

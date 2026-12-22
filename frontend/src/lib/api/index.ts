@@ -155,7 +155,48 @@ export async function getDashboard(): Promise<DashboardStats> {
   const amber = d.open_alerts.amber ?? 0;
   const pnc = patients.filter((p) => p.status === "active" && p.pregnancy_status === "delivered").length;
 
+  // Chart data: calls per day (7) and per week (8), trimester mix, languages.
+  const bucket = (from: number, to: number) => {
+    const inside = checkins.filter((c) => {
+      const t = new Date(c.created_at).getTime();
+      return t >= from && t < to;
+    });
+    return { a: inside.filter((c) => c.status === "completed" || isMissed(c)).length, b: inside.filter((c) => c.status === "completed").length };
+  };
+  const startOfToday = new Date(`${today}T00:00:00+01:00`).getTime();
+  const weeks = Array.from({ length: 8 }, (_, i) => {
+    const end = startOfToday + DAY - (7 - i) * 7 * DAY;
+    const start = end - 7 * DAY;
+    return {
+      label: new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short" }).format(new Date(start + DAY / 2)),
+      ...bucket(start, end),
+      highlight: i === 7,
+    };
+  });
+  const last7 = bucket(startOfToday + DAY - 7 * DAY, startOfToday + DAY).b;
+  const prev7 = bucket(startOfToday + DAY - 14 * DAY, startOfToday + DAY - 7 * DAY).b;
+  const activePatients = patients.filter((p) => p.status === "active");
+  const tri = { t1: 0, t2: 0, t3: 0, postnatal: 0 };
+  for (const p of activePatients) {
+    if (p.pregnancy_status === "delivered") tri.postnatal++;
+    else if (p.gestational_weeks != null) tri[p.gestational_weeks < 13 ? "t1" : p.gestational_weeks < 28 ? "t2" : "t3"]++;
+  }
+  const langCount = new Map<string, number>();
+  for (const p of activePatients) langCount.set(p.language, (langCount.get(p.language) ?? 0) + 1);
+
   return {
+    charts: {
+      days: activity.map((x) => {
+        const done = x.completed;
+        return { label: x.day, a: done + x.missed, b: done, highlight: x.today };
+      }),
+      weeks,
+      answeredLast7: last7,
+      answeredTrend: prev7 ? Math.round(((last7 - prev7) / prev7) * 1000) / 10 : null,
+      dueToday: d.follow_ups_due_today,
+      trimesters: tri,
+      languages: [...langCount.entries()].map(([code, value]) => ({ label: LANGUAGES.find((l) => l.code === code)?.label ?? code, short: code, value })),
+    },
     kpis: {
       totalRegistered: patients.length,
       actively: { total: d.patients_active, anc: d.pregnancies_active, pnc },
