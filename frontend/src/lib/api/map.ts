@@ -4,6 +4,7 @@
  */
 import type {
   Alert,
+  Appointment,
   CallRecord,
   FollowUp,
   FollowUpQueue,
@@ -13,7 +14,7 @@ import type {
   TimelineEvent,
   TranscriptLine,
 } from "../types";
-import type { BAlertDetail, BAlertRow, BCallDetail, BCallRow, BFollowUp, BLanguage, BPatientDetail, BPatientRow, BRole, BStaff } from "./backend";
+import type { BAlertDetail, BAlertRow, BAppointment, BCallDetail, BCallRow, BFollowUp, BLanguage, BPatientDetail, BPatientRow, BRole, BStaff } from "./backend";
 
 /* ---------- Formatting (all times shown in West Africa Time) ---------- */
 
@@ -113,6 +114,8 @@ function ageFrom(dob: string | null | undefined): number | null {
   return a;
 }
 
+const nextFollowUpAt = (iso: string | null) => (iso ? { nextFollowUp: fmtDateTime(iso), nextFollowUpAt: iso } : EMPTY_FU);
+
 const EMPTY_FU = { nextFollowUp: "Not scheduled", nextFollowUpAt: "9999-12-31T00:00" };
 
 function nextFollowUpFor(fus: BFollowUp[]) {
@@ -120,21 +123,20 @@ function nextFollowUpFor(fus: BFollowUp[]) {
   return next ? { nextFollowUp: fmtDateTime(next.scheduled_at), nextFollowUpAt: next.scheduled_at } : EMPTY_FU;
 }
 
-export function mapPatientRow(r: BPatientRow, ctx: { facility: string; followUps: BFollowUp[]; openAlertPatientIds: Set<string> }): Patient {
-  const fu = nextFollowUpFor(ctx.followUps.filter((f) => f.patient_id === r.id));
+export function mapPatientRow(r: BPatientRow, ctx: { facility: string; staffNames: Map<string, string> }): Patient {
   const weeks = r.gestational_weeks;
   return {
     id: r.id,
     ref: r.hospital_number,
     name: r.full_name,
     phone: r.phone,
-    age: null,
+    age: r.age,
     sex: "F",
-    location: "—",
+    location: r.area ?? "—",
     address: "—",
-    assignedWorker: "—",
+    assignedWorker: (r.assigned_to && ctx.staffNames.get(r.assigned_to)) || "—",
     status: patientStatus(r.status, r.pregnancy_status),
-    ...fu,
+    ...nextFollowUpAt(r.next_follow_up_at),
     updatedAt: "",
     programme: weeks ? `Antenatal Programme (${weeks} weeks)` : r.pregnancy_status === "delivered" ? "Postnatal Programme" : "Antenatal Programme",
     language: languageLabel(r.language),
@@ -142,7 +144,7 @@ export function mapPatientRow(r: BPatientRow, ctx: { facility: string; followUps
     facility: ctx.facility,
     emergencyContact: { name: "—", relationship: "", phone: "—" },
     pregnancy: { lmp: "—", edd: fmtDate(r.edd), gestationalAge: weeks ? `${weeks} weeks` : "—", parity: "—", notes: "" },
-    openAlert: ctx.openAlertPatientIds.has(r.id),
+    openAlert: r.open_alert,
     timeline: [],
   };
 }
@@ -163,7 +165,7 @@ const TIMELINE_TITLE: Record<BPatientDetail["timeline"][number]["kind"], string>
   resolution: "Alert resolved",
 };
 
-export function mapPatientDetail(d: BPatientDetail, facility: string): Patient {
+export function mapPatientDetail(d: BPatientDetail, facility: string, staffNames: Map<string, string>): Patient {
   const p = d.patient;
   const pg = d.pregnancies[0];
   const ec = d.emergency_contacts[0];
@@ -186,7 +188,7 @@ export function mapPatientDetail(d: BPatientDetail, facility: string): Patient {
     sex: "F",
     location: p.address ?? "—",
     address,
-    assignedWorker: "—",
+    assignedWorker: (p.assigned_to && staffNames.get(p.assigned_to)) || "Not assigned",
     status: patientStatus(p.status, pg?.status),
     ...nextFollowUpFor(d.follow_ups),
     updatedAt: d.timeline[0]?.at ?? "",
@@ -202,7 +204,7 @@ export function mapPatientDetail(d: BPatientDetail, facility: string): Patient {
       gestationalAge: pg?.gestational_weeks != null ? `${pg.gestational_weeks} weeks` : pg?.status === "delivered" ? `Delivered ${fmtDate(pg.delivery_date)}` : "—",
       parity: pg ? `G${pg.gravida ?? "?"} P${pg.parity ?? "?"}` : "—",
       notes: nextAppt
-        ? `Next ${nextAppt.kind.toUpperCase()} contact #${nextAppt.contact_number} on ${fmtDate(nextAppt.date)}.`
+        ? `Next ${nextAppt.kind.toUpperCase()} contact #${nextAppt.contact_number} on ${fmtDate(nextAppt.date)}${nextAppt.time ? ` at ${nextAppt.time}` : ""}.`
         : "No upcoming clinic contacts scheduled.",
     },
     openAlert,
@@ -229,7 +231,7 @@ function alertStatus(a: BAlertRow): Labelled {
   return { label: "Unacknowledged", tone: a.severity === "red" ? "critical" : "warning" };
 }
 
-export function mapAlertRow(a: BAlertRow, ctx: { staffNames: Map<string, string>; patientRefs?: Map<string, string> }): Alert {
+export function mapAlertRow(a: BAlertRow, ctx: { staffNames: Map<string, string> }): Alert {
   const explanation = a.explanation.join(" ");
   const first = a.explanation[0] ?? "Danger sign reported";
   const [titlePart] = first.split(":");
@@ -238,10 +240,10 @@ export function mapAlertRow(a: BAlertRow, ctx: { staffNames: Map<string, string>
     id: a.id,
     ref: shortRef("ALERT", a.id),
     patientId: a.patient_id ?? "",
-    patientRef: (a.patient_id && ctx.patientRefs?.get(a.patient_id)) || "Unregistered caller",
+    patientRef: a.hospital_number ?? "Unregistered caller",
     patientName: a.patient_name ?? "Unknown caller",
     level: a.severity === "red" ? "critical" : "review",
-    category: a.severity === "red" ? "Danger sign — urgent" : "Needs clinical review",
+    category: a.source === "callback_request" ? "Callback request" : a.severity === "red" ? "Danger sign — urgent" : "Needs clinical review",
     title: titlePart,
     symptoms: titlePart,
     symptomChips: [],
@@ -249,9 +251,10 @@ export function mapAlertRow(a: BAlertRow, ctx: { staffNames: Map<string, string>
     status: alertStatus(a),
     state: a.status,
     detected: fmtDateTime(a.created_at),
-    callId: a.call_id,
+    source: a.source,
+    callId: a.call_id ?? undefined,
     callSummary: explanation,
-    ruleCode: "—",
+    ruleCode: a.matched_rules.join(", ") || "—",
     ruleProtocol: "—",
     explanation,
     excerpt: [],
@@ -269,15 +272,14 @@ export function mapAlertDetail(a: BAlertDetail, call: BCallDetail | null, ctx: {
     patientRef: a.patient?.hospital_number ?? base.patientRef,
     symptoms: present.map((s) => label(s.code)).join(", ") || base.symptoms,
     symptomChips: present.map((s) => label(s.code)),
-    callSummary: a.call.summary || base.callSummary,
-    ruleCode: a.assessment.matched_rules.join(", ") || "—",
-    ruleProtocol: a.assessment.rules_version,
-    explanation: a.assessment.explanation.join(" ") || base.explanation,
+    callSummary: a.call?.summary || (a.request_reason ? `She wrote: “${a.request_reason}”` : base.callSummary),
+    ruleProtocol: a.assessment?.rules_version ?? "—",
+    explanation: a.assessment?.explanation.join(" ") || base.explanation,
     excerpt: present
       .filter((s) => s.patient_words)
       .map((s) => ({ speaker: "patient" as const, label: `Patient • ${label(s.code)}`, time: fmtTime(s.at), text: s.patient_words, flagged: true })),
-    notes: a.resolution_note ? [a.resolution_note] : [],
-    location: a.call.location ? `${a.call.location}${a.call.location_matched ? " (matches address on file)" : a.call.location_matched === false ? " (does not match address on file)" : ""}` : undefined,
+    notes: [...a.notes.map((n) => `${n.text}\n— ${n.author}, ${fmtDateTime(n.at)}`), ...(a.resolution_note ? [`Resolution: ${a.resolution_note}`] : [])],
+    location: a.call?.location ? `${a.call.location}${a.call.location_matched ? " (matches address on file)" : a.call.location_matched === false ? " (does not match address on file)" : ""}` : undefined,
     patientContact: a.patient
       ? { phone: a.patient.phone, address: [a.patient.address, a.patient.landmark].filter(Boolean).join(" • ") || "—" }
       : undefined,
@@ -304,8 +306,8 @@ const CALL_PURPOSE: Record<BCallRow["call_type"], string> = {
 };
 
 function duration(c: BCallRow) {
-  if (!c.started_at || !c.ended_at) return "—";
-  const s = Math.max(0, Math.round((new Date(c.ended_at).getTime() - new Date(c.started_at).getTime()) / 1000));
+  const s = c.duration_seconds;
+  if (s == null) return "—";
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
@@ -395,19 +397,43 @@ const FU_STATUS: Record<BFollowUp["status"], Labelled> = {
   cancelled: { label: "Cancelled", tone: "neutral" },
 };
 
-export function mapFollowUp(f: BFollowUp, refs?: Map<string, string>): FollowUp {
+export function mapFollowUp(f: BFollowUp, staffNames?: Map<string, string>): FollowUp {
   return {
     id: f.id,
     queue: FU_QUEUE[f.status] ?? "awaiting",
     when: fmtDateTime(f.scheduled_at),
     scheduledAt: f.scheduled_at,
     patientId: f.patient_id,
-    patientRef: refs?.get(f.patient_id) ?? "",
+    patientRef: f.hospital_number ?? "",
     patientName: f.patient_name ?? "Patient",
     purpose: { label: f.reason || (f.call_type === "family_alert" ? "Family alert" : "Check-in call"), tone: f.call_type === "family_alert" ? "warning" : "info" },
-    worker: f.attempts ? `${f.attempts} attempt${f.attempts > 1 ? "s" : ""}` : "—",
+    attempts: f.attempts ? `${f.attempts} attempt${f.attempts > 1 ? "s" : ""}` : "—",
+    worker: (f.assigned_to && staffNames?.get(f.assigned_to)) || "—",
     status: f.last_error && f.status !== "scheduled" ? { ...FU_STATUS[f.status], label: `${FU_STATUS[f.status].label} • ${f.last_error}` } : FU_STATUS[f.status],
     cancellable: f.status === "scheduled",
+  };
+}
+
+/* ---------- Appointments ---------- */
+
+const REMINDER: Record<BAppointment["reminder_status"], Labelled> = {
+  queued: { label: "Call queued", tone: "info" },
+  sent: { label: "Call completed", tone: "success" },
+  failed: { label: "Not reached", tone: "warning" },
+  none: { label: "No reminder call", tone: "neutral" },
+};
+
+export function mapAppointment(a: BAppointment): Appointment {
+  return {
+    id: a.id,
+    group: a.status === "attended" ? "completed" : a.status === "missed" ? "missed" : "upcoming",
+    patientId: a.patient_id,
+    patientRef: a.hospital_number,
+    patientName: a.patient_name,
+    date: a.date,
+    time: a.time ?? "",
+    visitType: `${a.kind === "anc" ? "Antenatal" : "Postnatal"} visit #${a.contact_number}${a.gestational_week ? ` (${a.gestational_week} weeks)` : ""}`,
+    reminder: REMINDER[a.reminder_status],
   };
 }
 

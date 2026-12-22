@@ -3,10 +3,9 @@
  * Every request goes through the /api proxy with the CSRF header (client-http.ts).
  */
 import type { FollowUp, NewFollowUpInput, NewPatientInput } from "../types";
-import type { BAlertRow, BCallDetail, BFollowUp, BLoginResult, BRole } from "./backend";
+import type { BAlertNote, BAlertRow, BAppointment, BCallDetail, BFollowUp, BLoginResult, BRole, BSettings } from "./backend";
 import { call } from "./client-http";
-import { ApiError } from "./errors";
-import { mapFollowUp } from "./map";
+import { mapAppointment, mapFollowUp } from "./map";
 
 /* ---------- Staff sign-in ---------- */
 
@@ -58,6 +57,7 @@ export async function scheduleFollowUp(input: NewFollowUpInput): Promise<FollowU
   const f = await call<BFollowUp>("POST", `/hospital/patients/${input.patientId}/follow-ups`, {
     scheduled_at: `${input.date}T${input.time}:00+01:00`,
     reason: input.reason,
+    assigned_to: input.assignedTo || null,
   });
   return mapFollowUp(f);
 }
@@ -69,6 +69,7 @@ export const callNow = (patientId: string) => call<BFollowUp>("POST", `/hospital
 
 export const acknowledgeAlert = (id: string) => call<BAlertRow>("POST", `/hospital/alerts/${id}/acknowledge`);
 export const assignAlert = (id: string, userId: string) => call<BAlertRow>("POST", `/hospital/alerts/${id}/assign`, { user_id: userId });
+export const addAlertNote = (id: string, text: string) => call<BAlertNote>("POST", `/hospital/alerts/${id}/notes`, { text });
 export const resolveAlert = (id: string, action: string, note: string) => call<BAlertRow>("POST", `/hospital/alerts/${id}/resolve`, { action, note });
 
 /* ---------- Calls ---------- */
@@ -81,11 +82,20 @@ export const inviteStaff = (input: { full_name: string; email: string; role: BRo
   call<{ user_id: string; temporary_password: string | null; note: string }>("POST", "/hospital/staff", input);
 export const updateStaff = (userId: string, input: { role?: BRole; is_active?: boolean }) => call<{ ok: true }>("PATCH", `/hospital/staff/${userId}`, input);
 
-/* ---------- Not in the backend yet (listed in BACKEND_NEEDS.md) ---------- */
+/* ---------- Appointments ---------- */
 
-const notYet = (what: string) => Promise.reject(new ApiError(501, `${what} is not available yet.`));
+/** Move a visit. Its reminder call moves with it. */
+export const rescheduleAppointment = async (id: string, date: string, time: string) =>
+  mapAppointment(await call<BAppointment>("PATCH", `/hospital/appointments/${id}`, { date, ...(time ? { time } : {}) }));
+export const markAppointment = async (id: string, status: "attended" | "missed") =>
+  mapAppointment(await call<BAppointment>("PATCH", `/hospital/appointments/${id}`, { status }));
 
-export const saveFacilitySettings = () => notYet("Saving facility settings");
-export const rescheduleAppointment = () => notYet("Rescheduling appointments");
-export const saveMotherProfile = () => notYet("Updating your details online");
-export const requestNurseCallback = () => notYet("Requesting a callback online");
+/* ---------- Facility settings ---------- */
+
+export const saveFacilitySettings = (input: Partial<Pick<BSettings, "checkin_time" | "languages" | "sms_escalation" | "phone" | "address">>) =>
+  call<BSettings>("PATCH", "/hospital/settings", input);
+
+/* ---------- Mother ---------- */
+
+export const saveMotherLanguage = (language: string) => call<{ ok: true }>("PATCH", "/mother/profile", { language });
+export const requestNurseCallback = () => call<{ ok: true; expected_within_minutes: number; message: string }>("POST", "/mother/callback-request", {});

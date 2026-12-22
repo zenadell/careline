@@ -1,5 +1,15 @@
 # What the frontend needs from the backend
 
+> **Status, 22 Dec 2026: items 1 to 10 are built in the backend and connected to these screens.**
+> Differences from the request:
+> - Mothers can change only their call language (item 4). The clinic changes phone, address and emergency contact, because a changed number would send health calls to someone else.
+> - The facility name cannot be changed in settings (item 5): the platform approved the facility under that name.
+> - Patient lists return the town (`area`), not the full address.
+> - An appointment's `time` is null until staff set one.
+> - Not on a screen yet: choosing a patient's assigned worker when registering or editing (the API accepts `assigned_to`), and page controls for long lists (the API accepts `limit` and `offset`).
+>
+> The original request is kept below for reference.
+
 The frontend is connected to every endpoint in `backend/API.md` that a screen uses.
 This file lists what screens still need. Each item says which screen, what to add, and what the frontend does until then.
 

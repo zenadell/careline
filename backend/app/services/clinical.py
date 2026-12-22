@@ -5,23 +5,26 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import (
     Alert,
+    Appointment,
     Assessment,
     Call,
     EmergencyContact,
     FollowUp,
+    Hospital,
     Notification,
     SymptomObservation,
 )
 from ..rules.engine import Observation, evaluate
 from ..schemas import SymptomIn
 from . import audit
+from .appointments import LAGOS
 
 _LEVEL = {"green": 0, "amber": 1, "red": 2}
 FINAL_FOLLOW_UP = {"completed": "completed", "no_answer": "no_answer", "failed": "failed"}
@@ -106,8 +109,11 @@ async def _notify(db: AsyncSession, alert: Alert, call: Call, *, newly_red: bool
     add("dashboard", "facility_staff", "sent")
     if newly_red:
         # SMS delivery is Level 2: recorded as simulated until an SMS provider is configured.
-        add("sms", "on_duty_health_worker", "simulated")
-        sent.append("health_worker_sms")
+        # The facility can turn it off; the dashboard alert and the family call never stop.
+        hospital = await db.get(Hospital, alert.hospital_id)
+        if hospital.sms_escalation:
+            add("sms", "on_duty_health_worker", "simulated")
+            sent.append("health_worker_sms")
         if call.patient_id and call.call_type != "family_alert":
             contact = (await db.execute(select(EmergencyContact).where(
                 EmergencyContact.patient_id == call.patient_id))).scalars().first()
@@ -127,6 +133,27 @@ async def record_location(db: AsyncSession, call: Call, description: str, matche
                        details={"matched_registered_address": matched})
 
 
+MAX_ATTEMPTS = 3
+
+
+async def _retry_at(db: AsyncSession, fu: FollowUp) -> datetime | None:
+    """When to ring again after no answer: family alerts in 5 minutes, check-ins in 2 hours
+    but only between 08:00 and 20:00. None once we have tried enough or the visit has come."""
+    if fu.attempts >= MAX_ATTEMPTS:
+        return None
+    if fu.call_type == "family_alert":
+        return _now() + timedelta(minutes=5)
+    at = (_now() + timedelta(hours=2)).astimezone(LAGOS)
+    if at.time() >= time(20):
+        at = datetime.combine(at.date() + timedelta(days=1), time(9), LAGOS)
+    elif at.time() < time(8):
+        at = datetime.combine(at.date(), time(9), LAGOS)
+    visit = await db.get(Appointment, fu.appointment_id) if fu.appointment_id else None
+    if visit and visit.kind == "anc" and at.date() >= visit.scheduled_for:
+        return None
+    return at
+
+
 async def complete_call(db: AsyncSession, call: Call, *, summary: str, transcript: list[dict], outcome: str,
                         actor: str) -> None:
     if call.status in ("completed", "no_answer", "failed"):
@@ -141,6 +168,9 @@ async def complete_call(db: AsyncSession, call: Call, *, summary: str, transcrip
         fu = await db.get(FollowUp, call.follow_up_id)
         if fu:
             fu.status = FINAL_FOLLOW_UP.get(outcome, "completed")
+            retry_at = await _retry_at(db, fu) if fu.status == "no_answer" else None
+            if retry_at:
+                fu.status, fu.scheduled_at, fu.last_error = "scheduled", retry_at, "no answer, will try again"
     await audit.record(db, "call.completed", actor_type="service", actor_id=actor, hospital_id=call.hospital_id,
                        entity_type="call", entity_id=call.id, details={"outcome": call.status})
 

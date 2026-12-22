@@ -52,13 +52,23 @@ actions, so you can hide buttons the user can't use.
 | Patient profile and timeline | `GET /patients/{id}`, `PATCH /patients/{id}` |
 | Consent | `POST /patients/{id}/consents {consent_type, granted}` (withdrawing automated_calls cancels pending calls) |
 | Delivery | `POST /patients/{id}/delivery {delivery_date}` (switches to postnatal checks) |
-| Follow-ups | `GET /follow-ups?status=`, `POST /patients/{id}/follow-ups {scheduled_at}`, `POST /follow-ups/{id}/cancel` |
+| Appointments | `GET /appointments?from=&to=&status=`, `PATCH /appointments/{id} {date?, time?, status?: attended\|missed}` (moving a visit moves its reminder call) |
+| Follow-ups | `GET /follow-ups?status=`, `POST /patients/{id}/follow-ups {scheduled_at, reason?, assigned_to?}`, `POST /follow-ups/{id}/cancel` |
 | Call now | `POST /patients/{id}/call-now` (rings at once) |
 | Call history and summary | `GET /calls`, `GET /calls/{id}` (transcript, symptoms, rules-engine result) |
 | Alert centre | `GET /alerts?status=active\|resolved\|all` (red first, oldest first) |
-| Alert review | `GET /alerts/{id}`, `POST /alerts/{id}/acknowledge`, `POST /alerts/{id}/assign {user_id}`, `POST /alerts/{id}/resolve {action, note}` |
+| Alert review | `GET /alerts/{id}`, `POST /alerts/{id}/notes {text}` (progress notes, cannot be edited or deleted), `POST /alerts/{id}/acknowledge`, `POST /alerts/{id}/assign {user_id}`, `POST /alerts/{id}/resolve {action, note}` |
+| Reports | `GET /reports?days=` (rates are null when there is nothing to measure) |
+| Settings | `GET /settings`, `PATCH /settings {checkin_time, languages, sms_escalation, phone, address}` (hospital_admin only to change; the facility name is fixed at approval) |
 | Staff | `GET /staff`, `POST /staff`, `PATCH /staff/{user_id}` (hospital_admin only) |
 | Audit | `GET /audit` (hospital_admin only) |
+
+**Paging:** `/calls`, `/follow-ups` and `/alerts` accept `limit` and `offset`; the total is in the `X-Total-Count` header.
+
+**Callback requests:** an alert with `source: "callback_request"` was raised by the mother from her portal, not by a
+call. Its `call_id`, and `call` and `assessment` on the detail, are `null`; her words are in `request_reason`.
+
+**Unanswered calls** are rung again up to 3 times: check-ins after 2 hours (08:00 to 20:00 only), family alerts after 5 minutes.
 
 Every alert carries `explanation` (plain-language reasons) and the rules version. Show it: the plan requires that
 every alert explains itself. Never show green as "safe". The API words it as "no danger sign reported on this call".
@@ -75,7 +85,9 @@ Facility sign-up (public): `POST /api/v1/hospitals/register` creates a *pending*
 ## Mother portal: `/api/v1/mother/...` (optional)
 
 `POST /otp/request {phone}` (always 202, whether or not the number exists), `POST /otp/verify {phone, code}`,
-`GET /me` (her pregnancies, next visits, calls in plain language, emergency guidance). She sees only records
+`GET /me` (her pregnancies, next visits, next call, calls in plain language, emergency guidance),
+`POST /callback-request {reason?}` (raises an amber alert for staff), `GET /profile`, `PATCH /profile {language}` (she can
+change only her call language; the clinic changes phone, address and emergency contact). She sees only records
 registered to her own phone number, across hospitals.
 
 ## Not for the frontend

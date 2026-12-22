@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { button, field } from "@/components/ui/button";
 import { useToast } from "@/components/ui/useToast";
-import { acknowledgeAlert, resolveAlert } from "@/lib/api/actions";
+import { acknowledgeAlert, addAlertNote, resolveAlert } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
 import { RESOLUTION_ACTIONS, resolutionLabel } from "@/lib/api/map";
 import type { Alert } from "@/lib/types";
@@ -14,11 +14,11 @@ export function AlertNotes({ alert, canAct }: { alert: Alert; canAct: boolean })
   const router = useRouter();
   const [action, setAction] = useState(RESOLUTION_ACTIONS[0].code);
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState<"ack" | "resolve" | null>(null);
+  const [busy, setBusy] = useState<"ack" | "note" | "resolve" | null>(null);
   const { toast, node } = useToast();
   const resolved = alert.state === "resolved";
 
-  const run = async (kind: "ack" | "resolve", fn: () => Promise<unknown>, done: string) => {
+  const run = async (kind: "ack" | "note" | "resolve", fn: () => Promise<unknown>, done: string) => {
     setBusy(kind);
     try {
       await fn();
@@ -36,7 +36,7 @@ export function AlertNotes({ alert, canAct }: { alert: Alert; canAct: boolean })
       <h2 className="font-headline text-headline-sm text-on-surface">Response &amp; Resolution</h2>
 
       {alert.notes.length > 0 && (
-        <ul className="flex flex-col gap-2" aria-label="Resolution notes">
+        <ul className="flex flex-col gap-2" aria-label="Notes">
           {alert.notes.map((n) => (
             <li key={n} className="p-3 rounded-xl bg-surface-subtle border border-outline-variant">
               <p className="text-body-md text-on-surface whitespace-pre-wrap">{n}</p>
@@ -87,6 +87,23 @@ export function AlertNotes({ alert, canAct }: { alert: Alert; canAct: boolean })
                 className={field}
               />
             </label>
+            <button
+              type="button"
+              disabled={!!busy || note.trim().length < 5}
+              onClick={() =>
+                run(
+                  "note",
+                  async () => {
+                    await addAlertNote(alert.id, note.trim());
+                    setNote("");
+                  },
+                  "Note saved. The alert is still open.",
+                )
+              }
+              className={`${button.secondary} w-full py-2.5`}
+            >
+              {busy === "note" ? "Saving…" : "Save Note, Keep Open"}
+            </button>
             <button type="submit" disabled={!!busy || note.trim().length < 5} className={`${button.primary} w-full py-2.5`}>
               {busy === "resolve" ? "Resolving…" : "Resolve Alert"}
             </button>

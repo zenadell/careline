@@ -17,6 +17,12 @@ def gestational_weeks(lmp: date, on: date) -> int:
     return max(0, (on - lmp).days // 7)
 
 
+def age_on(born: date | None, on: date) -> int | None:
+    if born is None:
+        return None
+    return on.year - born.year - ((on.month, on.day) < (born.month, born.day))
+
+
 def anc_schedule(lmp: date, today: date) -> list[tuple[int, int, date]]:
     """(contact number, week, date) for contacts that are still in the future."""
     out = []

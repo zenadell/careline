@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { AppShell } from "@/components/dashboard/AppShell";
 import { ShellFallback } from "@/components/dashboard/ShellFallback";
@@ -8,6 +9,7 @@ import { greetingLagos, initials, longDateLagos } from "@/lib/api/map";
 export const instant = false;
 
 async function Shell({ children }: { children: React.ReactNode }) {
+  await connection(); // the greeting and date depend on the time of the request
   const [me, stats] = await Promise.all([getAdminMe(), getAdminStats()]);
   return (
     <AppShell

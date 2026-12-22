@@ -12,7 +12,7 @@ export function CallbackButton({ variant, clinicPhone }: { variant: "primary" | 
   const onClick = async () => {
     setState("busy");
     try {
-      await requestNurseCallback();
+      setMessage((await requestNurseCallback()).message);
       setState("done");
     } catch (e) {
       setMessage(`${errorMessage(e)}${clinicPhone ? ` Please call your clinic on ${clinicPhone}.` : ""}`);
@@ -36,7 +36,10 @@ export function CallbackButton({ variant, clinicPhone }: { variant: "primary" | 
       ) : state === "done" ? (
         <motion.div key="done" role="status" initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={{ type: "spring", stiffness: 320, damping: 24 }} className="w-full min-h-14 px-gutter-md py-3 rounded-[24px] bg-success-container text-on-success-container flex items-center gap-3 font-label text-label-lg">
           <motion.i initial={{ scale: 0, rotate: -45 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 400, damping: 14, delay: 0.1 }} className="bi bi-check-circle-fill text-2xl text-success" aria-hidden="true" />
-          <span>Request sent. A nurse will call your phone within 30 minutes.</span>
+          <span>
+            Request sent. A nurse will call your phone within 30 minutes.
+            <span className="block text-body-md font-semibold">{message}</span>
+          </span>
         </motion.div>
       ) : variant === "soft" ? (
         <motion.button key="soft" type="button" onClick={onClick} disabled={state === "busy"} exit={{ opacity: 0, scale: 0.96 }} whileHover={{ y: -3 }} whileTap={{ scale: 0.98 }} className="w-full min-h-16 px-gutter-md py-3.5 rounded-[24px] bg-rose-soft flex items-center justify-between text-left disabled:opacity-60">

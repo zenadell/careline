@@ -36,14 +36,14 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
               {crit ? "Critical / Urgent" : "Requires Clinical Review"}
             </span>
             <span className={`font-mono text-mono-sm ${crit ? "text-on-critical-container" : "text-on-warning-container"}`}>
-              {alert.ref} • Rule {alert.ruleCode}
+              {alert.ref}{alert.source === "call" && ` • Rule ${alert.ruleCode}`}
             </span>
             <Pill tone={alert.status.tone}>{alert.status.label}</Pill>
           </div>
           <h1 className="font-headline text-headline-lg text-on-surface">
             {alert.patientName} — {alert.title}
           </h1>
-          <p className="text-body-md text-on-surface">Detected {alert.detected} during an automated CareLine call. Assigned to {alert.worker}.</p>
+          <p className="text-body-md text-on-surface">{alert.source === "call" ? `Detected ${alert.detected} during an automated CareLine call.` : `Requested ${alert.detected} from her phone portal.`} Assigned to {alert.worker}.</p>
         </div>
         {alert.patientId && (
           <Link href={`/patients/${alert.patientId}`} className={button.secondary}>
@@ -64,25 +64,27 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
                 </span>
               ))}
             </div>
-            <div className="p-3 rounded-xl bg-surface-subtle border border-outline-variant">
-              <div className="font-label text-label-sm text-on-surface">Clinical Rule Reference</div>
-              <div className="font-mono text-mono-md text-on-surface">
-                {alert.ruleCode} • {alert.ruleProtocol}
+            {alert.source === "call" && (
+              <div className="p-3 rounded-xl bg-surface-subtle border border-outline-variant">
+                <div className="font-label text-label-sm text-on-surface">Clinical Rule Reference</div>
+                <div className="font-mono text-mono-md text-on-surface">
+                  {alert.ruleCode} • {alert.ruleProtocol}
+                </div>
               </div>
-            </div>
+            )}
             <p className="text-body-sm text-text-secondary">CareLine supports clinical review; it does not diagnose. Please assess the patient directly.</p>
           </article>
 
           <article className={card}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-headline text-headline-md text-on-surface">Relevant Call Excerpt</h2>
+              <h2 className="font-headline text-headline-md text-on-surface">{alert.source === "call" ? "Relevant Call Excerpt" : "Her Message"}</h2>
               {alert.callId && (
                 <Link href={`/calls?call=${alert.callId}`} className="font-label text-label-md text-primary hover:underline">
                   Open full call
                 </Link>
               )}
             </div>
-            {alert.excerpt.length === 0 && <p className="text-body-md text-text-secondary">{alert.callSummary}</p>}
+            {alert.excerpt.length === 0 && <p className="text-body-md text-text-secondary">{alert.source === "callback_request" && alert.callSummary === alert.explanation ? "She did not leave a message." : alert.callSummary}</p>}
             {alert.excerpt.map((l) => (
               <div key={l.label + l.time} className={`p-3 rounded-xl ${l.flagged ? "bg-critical-container/40 border border-critical/30" : "bg-surface-subtle"}`}>
                 <div className={`font-label text-label-sm mb-1 ${l.flagged ? "text-on-critical-container" : "text-primary"}`}>

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { HoverCard } from "@/components/motion/Motion";
 import { ThemeSwitch } from "@/components/theme/ThemeSwitch";
-import { logout, saveMotherProfile } from "@/lib/api/actions";
+import { logout, saveMotherLanguage } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
 import type { MotherProfile } from "@/lib/types";
 import { IconBadge } from "./MobileFrame";
@@ -25,20 +25,29 @@ function Field({ icon, label, children }: { icon: string; label: string; childre
   );
 }
 
+function Detail({ icon, label, value, mono }: { icon: string; label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="font-label text-label-lg text-on-surface flex items-center gap-2">
+        <i className={`bi bi-${icon} text-primary`} aria-hidden="true" /> {label}
+      </span>
+      <span className={`text-body-md text-on-surface ${mono ? "font-mono" : ""}`}>{value}</span>
+    </div>
+  );
+}
+
 export function MyInfoForm({
   profile,
   languages,
-  editable,
   clinicPhone,
 }: {
   profile: MotherProfile;
-  languages: string[];
-  /** False until the backend has a profile endpoint: details are then shown read-only. */
-  editable: boolean;
+  languages: { code: string; label: string }[];
   clinicPhone: string;
 }) {
   const router = useRouter();
-  const [p, setP] = useState(profile);
+  const p = profile;
+  const [language, setLanguage] = useState(profile.language);
   const [state, setState] = useState<"idle" | "busy" | "saved">("idle");
   const [error, setError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -52,21 +61,16 @@ export function MyInfoForm({
     router.replace("/mother/login");
     router.refresh();
   };
-  const set = (k: keyof MotherProfile) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-    setP({ ...p, [k]: e.target.value });
-    setState("idle");
-  };
-
   return (
     <form
       className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-md lg:gap-gutter-lg items-start"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!editable) return;
         setState("busy");
         setError(null);
         try {
-          await saveMotherProfile();
+          await saveMotherLanguage(language);
+          router.refresh();
           setState("saved");
         } catch (err) {
           setError(errorMessage(err));
@@ -82,54 +86,45 @@ export function MyInfoForm({
             <p className="text-body-sm text-text-secondary">How CareLine reaches you</p>
           </div>
         </div>
-        {editable ? (
-          <>
-        <Field icon="telephone-fill" label="Phone number for calls">
-          <input type="tel" value={p.phone} onChange={set("phone")} required className={`${input} font-mono`} />
-        </Field>
         <Field icon="translate" label="Language for calls">
-          <select value={p.language} onChange={set("language")} className={input}>
+          <select
+            value={language}
+            onChange={(e) => {
+              setLanguage(e.target.value);
+              setState("idle");
+            }}
+            className={input}
+          >
             {languages.map((l) => (
-              <option key={l}>{l}</option>
+              <option key={l.code} value={l.code}>
+                {l.label}
+              </option>
             ))}
           </select>
         </Field>
-        <Field icon="house-heart-fill" label="Home address">
-          <input value={p.address} onChange={set("address")} className={`${input} text-body-md`} />
-        </Field>
-          </>
-        ) : (
-          <p className="p-gutter-md rounded-[20px] bg-peach-soft text-body-md text-on-surface">
-            To change your phone number, call language, address or emergency contact, please call your clinic on{" "}
-            <a href={`tel:${clinicPhone.replace(/\s/g, "")}`} className="font-mono font-semibold text-primary hover:underline">
-              {clinicPhone}
-            </a>
-            . A nurse will update it for you.
-          </p>
-        )}
+        <Detail icon="telephone-fill" label="Phone number for calls" value={p.phone} mono />
+        <Detail icon="house-heart-fill" label="Home address" value={p.address} />
+        <p className="p-gutter-md rounded-[20px] bg-peach-soft text-body-md text-on-surface">
+          To keep you safe, only your clinic can change your phone number, address or emergency contact. Call them on{" "}
+          <a href={`tel:${clinicPhone.replace(/\s/g, "")}`} className="font-mono font-semibold text-primary hover:underline">
+            {clinicPhone}
+          </a>
+          .
+        </p>
       </HoverCard>
 
       <div className="flex flex-col gap-gutter-md">
-        {editable && (
         <HoverCard as="section" delay={0.08} className={card}>
-          <fieldset className="flex flex-col gap-gutter-md">
-            <legend className="sr-only">Emergency contact</legend>
-            <div className="flex items-center gap-3">
-              <IconBadge icon="people-fill" />
-              <div>
-                <h2 className="font-headline text-headline-sm text-dark-wine">Emergency contact</h2>
-                <p className="text-body-sm text-text-secondary">Someone we can reach if we can&apos;t reach you</p>
-              </div>
+          <div className="flex items-center gap-3">
+            <IconBadge icon="people-fill" />
+            <div>
+              <h2 className="font-headline text-headline-sm text-dark-wine">Emergency contact</h2>
+              <p className="text-body-sm text-text-secondary">Someone we can reach if we can&apos;t reach you</p>
             </div>
-            <Field icon="person-fill" label="Name & relationship">
-              <input value={p.emergencyName} onChange={set("emergencyName")} className={`${input} text-body-md`} />
-            </Field>
-            <Field icon="telephone-fill" label="Phone number">
-              <input type="tel" value={p.emergencyPhone} onChange={set("emergencyPhone")} className={`${input} text-body-md font-mono`} />
-            </Field>
-          </fieldset>
+          </div>
+          <Detail icon="person-fill" label="Name & relationship" value={p.emergencyName} />
+          {p.emergencyPhone && <Detail icon="telephone-fill" label="Phone number" value={p.emergencyPhone} mono />}
         </HoverCard>
-        )}
 
         <HoverCard as="section" delay={0.14} className={`${card} !flex-row flex-wrap items-center justify-between`}>
           <div className="flex items-center gap-3">
@@ -142,11 +137,9 @@ export function MyInfoForm({
           <ThemeSwitch />
         </HoverCard>
 
-        {editable && (
-        <motion.button whileHover={{ y: -3 }} whileTap={{ scale: 0.98 }} type="submit" disabled={state === "busy"} className="w-full min-h-14 rounded-full bg-primary text-on-primary font-label text-label-lg hover:bg-secondary-berry transition-colors disabled:opacity-60">
-          {state === "busy" ? "Saving…" : "Save my information"}
+        <motion.button whileHover={{ y: -3 }} whileTap={{ scale: 0.98 }} type="submit" disabled={state === "busy" || language === profile.language} className="w-full min-h-14 rounded-full bg-primary text-on-primary font-label text-label-lg hover:bg-secondary-berry transition-colors disabled:opacity-60">
+          {state === "busy" ? "Saving…" : "Save my language"}
         </motion.button>
-        )}
         {error && (
           <p role="alert" className="px-gutter-md py-3 rounded-[20px] bg-critical-container text-body-md text-on-critical-container">
             {error}
@@ -156,7 +149,7 @@ export function MyInfoForm({
           {state === "saved" && (
             <motion.p role="status" initial={{ opacity: 0, y: 10, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2 px-gutter-md py-3 rounded-[20px] bg-success-container text-body-md text-on-success-container">
               <motion.i initial={{ scale: 0, rotate: -45 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 400, damping: 14 }} className="bi bi-check-circle-fill text-xl text-success" aria-hidden="true" />
-              Your information has been saved.
+              Saved. CareLine will use this language on your next call.
             </motion.p>
           )}
         </AnimatePresence>

@@ -4,7 +4,7 @@ PostgreSQL row-level security (see migrations). Sensitive text uses Encrypted*."
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 from sqlalchemy import (
     BigInteger,
@@ -17,6 +17,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    Time,
     UniqueConstraint,
     func,
 )
@@ -48,6 +49,9 @@ class Base(DeclarativeBase):
     pass
 
 
+ALL_LANGUAGES = ("pcm", "en", "yo", "ha", "ig")
+
+
 def _id() -> Mapped[uuid.UUID]:
     return mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
@@ -77,6 +81,11 @@ class Hospital(Base):
     created_at: Mapped[datetime] = _created()
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     approved_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # Facility settings (West Africa Time)
+    checkin_time: Mapped[time] = mapped_column(Time, default=time(10, 0), server_default="10:00")
+    languages: Mapped[list] = mapped_column(JSONB, default=lambda: list(ALL_LANGUAGES),
+                                            server_default='["pcm", "en", "yo", "ha", "ig"]')
+    sms_escalation: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
 
 
 class User(Base):
@@ -151,6 +160,7 @@ class Patient(Base):
     address: Mapped[str | None] = mapped_column(EncryptedText("patients.address"))
     landmark: Mapped[str | None] = mapped_column(EncryptedText("patients.landmark"))
     status: Mapped[str] = mapped_column(String(20), default="active")
+    assigned_to: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = _created()
 
@@ -202,6 +212,7 @@ class Appointment(Base):
     contact_number: Mapped[int | None] = mapped_column(Integer)
     gestational_week: Mapped[int | None] = mapped_column(Integer)
     scheduled_for: Mapped[date] = mapped_column(Date)
+    scheduled_time: Mapped[time | None] = mapped_column(Time)  # None until staff set one
     status: Mapped[str] = mapped_column(String(20), default="scheduled")  # scheduled|attended|missed|cancelled
     created_at: Mapped[datetime] = _created()
 
@@ -219,6 +230,9 @@ class FollowUp(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     reason: Mapped[str] = mapped_column(String(300), default="")
     last_error: Mapped[str] = mapped_column(String(300), default="")
+    assigned_to: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    appointment_id: Mapped[uuid.UUID | None] = mapped_column(  # the clinic visit this call reminds about
+        UUID(as_uuid=True), ForeignKey("appointments.id", ondelete="SET NULL"), index=True)
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = _created()
 
@@ -280,8 +294,11 @@ class Alert(Base):
     id: Mapped[uuid.UUID] = _id()
     hospital_id: Mapped[uuid.UUID] = _hospital_fk()
     patient_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("patients.id", ondelete="SET NULL"), index=True)
-    call_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("calls.id", ondelete="CASCADE"))
-    assessment_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("clinical_assessments.id"))
+    source: Mapped[str] = mapped_column(String(20), default="call", server_default="call")  # call|callback_request
+    # Always set for alerts from a call; empty when a mother asks for a callback.
+    call_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("calls.id", ondelete="CASCADE"))
+    assessment_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("clinical_assessments.id"))
+    request_reason: Mapped[str | None] = mapped_column(EncryptedText("alerts.request_reason"))  # her own words
     severity: Mapped[str] = mapped_column(String(10))  # red|amber
     status: Mapped[str] = mapped_column(String(20), default="open")  # open|acknowledged|resolved
     explanation: Mapped[list] = mapped_column(JSONB, default=list)
@@ -292,6 +309,18 @@ class Alert(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     resolution_action: Mapped[str] = mapped_column(String(40), default="")
     resolution_note: Mapped[str | None] = mapped_column(EncryptedText("alerts.resolution_note"))
+    created_at: Mapped[datetime] = _created()
+
+
+class AlertNote(Base):
+    """Progress notes on an alert. Append-only."""
+
+    __tablename__ = "alert_notes"
+    id: Mapped[uuid.UUID] = _id()
+    hospital_id: Mapped[uuid.UUID] = _hospital_fk()
+    alert_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("alerts.id", ondelete="CASCADE"), index=True)
+    author_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    text: Mapped[str] = mapped_column(EncryptedText("alert_notes.text"))
     created_at: Mapped[datetime] = _created()
 
 

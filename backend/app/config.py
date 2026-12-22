@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     livekit_api_key: str = ""
     livekit_api_secret: str = ""
     voice_agent_name: str = "careline"
+    # The number mothers can call. Shown in the mother portal once it is set.
+    phone_number: str = ""
 
     # Where emergency calls from unregistered numbers are routed (hospital slug).
     inbound_default_hospital: str = ""

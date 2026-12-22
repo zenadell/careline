@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from .crypto import normalize_phone
 from .rules.engine import SYMPTOM_CODES
@@ -137,6 +138,7 @@ class PatientRegisterIn(Strict):
     emergency_contact: EmergencyContactIn | None = None
     consent: ConsentIn
     auto_schedule_checkins: bool = True
+    assigned_to: uuid.UUID | None = None
 
 
     @field_validator("phone")
@@ -159,6 +161,7 @@ class PatientUpdateIn(Strict):
     address: str | None = Field(default=None, max_length=300)
     landmark: str | None = Field(default=None, max_length=300)
     status: Literal["active", "inactive"] | None = None
+    assigned_to: uuid.UUID | None = None  # send null to unassign
 
     @field_validator("phone")
     @classmethod
@@ -179,6 +182,45 @@ class DeliveryIn(Strict):
 class FollowUpIn(Strict):
     scheduled_at: datetime
     reason: str = Field(default="", max_length=300)
+    assigned_to: uuid.UUID | None = None
+
+
+_HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
+
+
+class AppointmentUpdateIn(Strict):
+    date: dt.date | None = None
+    time: str | None = Field(default=None, pattern=_HHMM)
+    status: Literal["scheduled", "attended", "missed"] | None = None
+
+    @model_validator(mode="after")
+    def _something(self):
+        if self.date is None and self.time is None and self.status is None:
+            raise ValueError("choose a new date, time or status")
+        if self.status in ("attended", "missed") and (self.date or self.time):
+            raise ValueError("a visit cannot be moved and marked attended or missed at the same time")
+        return self
+
+
+class FacilitySettingsIn(Strict):
+    """The facility's name is not here: the platform approved it, so staff cannot change it."""
+    checkin_time: str | None = Field(default=None, pattern=_HHMM)
+    languages: list[Language] | None = Field(default=None, min_length=1, max_length=5)
+    sms_escalation: bool | None = None
+    phone: str | None = Field(default=None, max_length=30)
+    address: str | None = Field(default=None, min_length=3, max_length=300)
+
+    @field_validator("checkin_time")
+    @classmethod
+    def _daytime(cls, v: str | None) -> str | None:
+        if v is not None and not "07:00" <= v <= "20:00":
+            raise ValueError("choose a time between 07:00 and 20:00")
+        return v
+
+    @field_validator("phone")
+    @classmethod
+    def _p(cls, v: str | None) -> str | None:
+        return None if v is None else _phone(v)
 
 
 # --- alerts -------------------------------------------------------------------------
@@ -190,6 +232,10 @@ class AssignIn(Strict):
 class ResolveIn(Strict):
     action: ResolutionAction
     note: str = Field(min_length=5, max_length=2000)
+
+
+class AlertNoteIn(Strict):
+    text: str = Field(min_length=2, max_length=2000)
 
 
 # --- mother -------------------------------------------------------------------------
@@ -205,6 +251,16 @@ class OtpRequestIn(Strict):
 
 class OtpVerifyIn(OtpRequestIn):
     code: str = Field(pattern=r"^\d{6}$")
+
+
+class CallbackRequestIn(Strict):
+    reason: str = Field(default="", max_length=300)
+
+
+class MotherProfileIn(Strict):
+    """Only what is safe to change without the clinic. Phone, address and emergency contact
+    decide who CareLine calls in an emergency, so the clinic changes those."""
+    language: Language
 
 
 # --- voice service (matches voice-agent/contracts) -------------------------------------

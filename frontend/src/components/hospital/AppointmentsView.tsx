@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Pill } from "@/components/ui/Pill";
 import { button, field } from "@/components/ui/button";
 import { useToast } from "@/components/ui/useToast";
-import { rescheduleAppointment } from "@/lib/api/actions";
+import { markAppointment, rescheduleAppointment } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
 import { todayLagos } from "@/lib/api/map";
 import type { Appointment } from "@/lib/types";
@@ -23,10 +23,10 @@ const GROUPS: { key: Appointment["group"]; label: string }[] = [
 
 function whenLabel(date: string, time: string) {
   const [, m, d] = date.split("-").map(Number);
-  return date === todayLagos() ? `Today, ${time} WAT` : `${d} ${SHORT[m - 1]}, ${time} WAT`;
+  return `${date === todayLagos() ? "Today" : `${d} ${SHORT[m - 1]}`}${time ? `, ${time} WAT` : ""}`;
 }
 
-export function AppointmentsView({ items: initial, totals, available = true }: { items: Appointment[]; totals: Record<Appointment["group"], number>; available?: boolean }) {
+export function AppointmentsView({ items: initial, canEdit }: { items: Appointment[]; canEdit: boolean }) {
   const TODAY = todayLagos();
   const [items, setItems] = useState(initial);
   const [group, setGroup] = useState<Appointment["group"]>("upcoming");
@@ -37,6 +37,18 @@ export function AppointmentsView({ items: initial, totals, available = true }: {
   const { toast, node } = useToast();
 
   const rows = items.filter((a) => a.group === group);
+  const replace = (next: Appointment) => setItems((prev) => prev.map((a) => (a.id === next.id ? next : a)));
+  const mark = async (a: Appointment, status: "attended" | "missed") => {
+    setBusy(true);
+    try {
+      replace(await markAppointment(a.id, status));
+      toast(`${a.patientName}'s visit marked as ${status}`);
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // Monday-first month grid
   const first = new Date(month.y, month.m, 1);
@@ -69,15 +81,6 @@ export function AppointmentsView({ items: initial, totals, available = true }: {
         }
       />
 
-      {!available && (
-        <div role="status" className="p-3.5 rounded-2xl border border-outline-variant bg-soft-blush flex items-start gap-3">
-          <Icon name="info" className="text-primary mt-0.5 shrink-0" />
-          <p className="text-body-sm text-on-soft-blush">
-            Facility-wide appointments are not available from the server yet. Each patient&apos;s antenatal contacts are listed on their profile page.
-          </p>
-        </div>
-      )}
-
       {view === "list" && (
         <div role="tablist" aria-label="Appointment groups" className="flex flex-wrap items-center gap-2">
           {GROUPS.map((g) => (
@@ -89,7 +92,7 @@ export function AppointmentsView({ items: initial, totals, available = true }: {
               onClick={() => setGroup(g.key)}
               className={`px-3.5 py-2 rounded-full text-label-md font-label ${group === g.key ? "bg-primary text-on-primary" : "bg-surface-card border border-outline-variant text-on-surface hover:bg-soft-blush"}`}
             >
-              {g.label} ({totals[g.key]})
+              {g.label} ({items.filter((a) => a.group === g.key).length})
             </button>
           ))}
         </div>
@@ -161,7 +164,7 @@ export function AppointmentsView({ items: initial, totals, available = true }: {
                         <Link href={`/patients/${a.patientId}`} className="font-label text-label-lg text-primary hover:underline">
                           {a.patientName}
                         </Link>
-                        <div className="font-mono text-mono-sm text-text-secondary">{a.patientId}</div>
+                        <div className="font-mono text-mono-sm text-text-secondary">{a.patientRef}</div>
                       </td>
                       <td className="px-gutter-md py-3.5 font-mono text-mono-sm text-on-surface whitespace-nowrap">{whenLabel(a.date, a.time)}</td>
                       <td className="px-gutter-md py-3.5 text-body-md text-on-surface">{a.visitType}</td>
@@ -169,10 +172,22 @@ export function AppointmentsView({ items: initial, totals, available = true }: {
                         <Pill tone={a.reminder.tone}>{a.reminder.label}</Pill>
                       </td>
                       <td className="px-gutter-md py-3.5 text-right">
-                        {group !== "completed" && (
-                          <button type="button" onClick={() => setEditing(a)} className={a.action === "move-earlier" ? button.smallPrimary : button.small}>
-                            {a.action === "move-earlier" ? "Move Earlier" : "Reschedule"}
-                          </button>
+                        {canEdit && group !== "completed" && (
+                          <div className="flex justify-end gap-2">
+                            {a.date <= TODAY && (
+                              <button type="button" disabled={busy} onClick={() => mark(a, "attended")} className={button.smallPrimary}>
+                                Attended
+                              </button>
+                            )}
+                            {a.date <= TODAY && group === "upcoming" && (
+                              <button type="button" disabled={busy} onClick={() => mark(a, "missed")} className={button.small}>
+                                Missed
+                              </button>
+                            )}
+                            <button type="button" onClick={() => setEditing(a)} className={button.small}>
+                              Reschedule
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -191,7 +206,7 @@ export function AppointmentsView({ items: initial, totals, available = true }: {
         )}
       </section>
 
-      <Dialog open={!!editing} title={editing?.action === "move-earlier" ? "Move appointment earlier" : "Reschedule appointment"} onClose={() => setEditing(null)}>
+      <Dialog open={!!editing} title="Reschedule appointment" onClose={() => setEditing(null)}>
         {editing && (
           <form
             className="flex flex-col gap-gutter-md"
@@ -202,20 +217,19 @@ export function AppointmentsView({ items: initial, totals, available = true }: {
               const time = String(f.get("time"));
               setBusy(true);
               try {
-                await rescheduleAppointment();
+                replace(await rescheduleAppointment(editing.id, date, time));
               } catch (err) {
                 setBusy(false);
                 toast(errorMessage(err), "error");
                 return;
               }
-              setItems((prev) => prev.map((a) => (a.id === editing.id ? { ...a, date, time, whenLabel: whenLabel(date, time), group: "upcoming", reminder: { label: "Call Queued", tone: "info" } } : a)));
               setBusy(false);
               toast(`${editing.patientName}'s appointment moved to ${whenLabel(date, time)}`);
               setEditing(null);
             }}
           >
             <p className="text-body-md text-text-secondary">
-              {editing.patientName} • {editing.visitType}. A new voice reminder will be queued automatically.
+              {editing.patientName} • {editing.visitType}. The CareLine reminder call moves with it.
             </p>
             <div className="grid grid-cols-2 gap-gutter-sm">
               <label className="flex flex-col gap-1">

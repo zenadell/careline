@@ -4,10 +4,8 @@
  * Pages call these while rendering; each one asks the real backend
  * (backend/API.md) and turns the answer into the shapes in lib/types.ts.
  * Buttons and forms use lib/api/actions.ts instead (browser side).
- *
- * Where the backend has no endpoint yet, the function says so and returns a
- * safe empty value; the missing piece is listed in frontend/BACKEND_NEEDS.md.
  */
+import { connection } from "next/server";
 import { cache } from "react";
 import type {
   Alert,
@@ -29,7 +27,7 @@ import type {
   StaffMember,
 } from "../types";
 import { babyWeeks } from "../content/babyWeeks";
-import type { BAlertDetail, BAlertRow, BCallDetail, BCallRow, BDashboard, BFollowUp, BMe, BMotherMe, BPatientDetail, BPatientRow, BStaff } from "./backend";
+import type { BAlertDetail, BAlertRow, BAppointment, BCallDetail, BCallRow, BDashboard, BFollowUp, BMe, BMotherMe, BMotherProfile, BPatientDetail, BPatientRow, BReport, BSettings, BStaff } from "./backend";
 import {
   LANGUAGES,
   ROLES,
@@ -38,6 +36,7 @@ import {
   initials,
   mapAlertDetail,
   mapAlertRow,
+  mapAppointment,
   mapCallDetail,
   mapCallRow,
   mapFollowUp,
@@ -75,12 +74,8 @@ async function staffNames() {
   return new Map((await rawStaff()).map((s) => [s.user_id, s.full_name]));
 }
 
-async function patientRefs() {
-  return new Map((await rawPatients()).map((p) => [p.id, p.hospital_number]));
-}
-
 async function alertsByCall() {
-  return new Map((await rawAlerts("all")).map((a) => [a.call_id, a]));
+  return new Map((await rawAlerts("all")).flatMap((a) => (a.call_id ? [[a.call_id, a] as const] : [])));
 }
 
 /* ---------- Session / shell ---------- */
@@ -218,20 +213,19 @@ export async function getDashboard(): Promise<DashboardStats> {
 }
 
 export async function listPatients(): Promise<Patient[]> {
-  const [rows, fus, alerts, facility] = await Promise.all([rawPatients(), rawFollowUps(), rawAlerts("active"), facilityName()]);
-  const open = new Set(alerts.map((a) => a.patient_id).filter((x): x is string => !!x));
-  return rows.map((r) => mapPatientRow(r, { facility, followUps: fus, openAlertPatientIds: open }));
+  const [rows, names, facility] = await Promise.all([rawPatients(), staffNames(), facilityName()]);
+  return rows.map((r) => mapPatientRow(r, { facility, staffNames: names }));
 }
 
 export async function getPatient(id: string): Promise<Patient | null> {
   if (!isUuid(id)) return null;
-  const [d, facility] = await Promise.all([backendGet<BPatientDetail | null>(`/hospital/patients/${id}`, { portal: "hospital", allow404: true }), facilityName()]);
-  return d ? mapPatientDetail(d, facility) : null;
+  const [d, facility, names] = await Promise.all([backendGet<BPatientDetail | null>(`/hospital/patients/${id}`, { portal: "hospital", allow404: true }), facilityName(), staffNames()]);
+  return d ? mapPatientDetail(d, facility, names) : null;
 }
 
 export async function listAlerts(status: "active" | "all" = "active"): Promise<Alert[]> {
-  const [rows, names, refs] = await Promise.all([rawAlerts(status), staffNames(), patientRefs()]);
-  return rows.map((a) => mapAlertRow(a, { staffNames: names, patientRefs: refs }));
+  const [rows, names] = await Promise.all([rawAlerts(status), staffNames()]);
+  return rows.map((a) => mapAlertRow(a, { staffNames: names }));
 }
 
 export async function getAlert(id: string): Promise<Alert | null> {
@@ -239,7 +233,7 @@ export async function getAlert(id: string): Promise<Alert | null> {
   const a = await backendGet<BAlertDetail | null>(`/hospital/alerts/${id}`, { portal: "hospital", allow404: true });
   if (!a) return null;
   const [call, names, ref] = await Promise.all([
-    backendGet<BCallDetail | null>(`/hospital/calls/${a.call_id}`, { portal: "hospital", allow404: true }),
+    a.call_id ? backendGet<BCallDetail | null>(`/hospital/calls/${a.call_id}`, { portal: "hospital", allow404: true }) : null,
     staffNames(),
     rawReference(),
   ]);
@@ -255,8 +249,8 @@ export async function listCalls(selectedId?: string): Promise<CallRecord[]> {
 }
 
 export async function listFollowUps(): Promise<{ items: FollowUp[]; totals: Record<FollowUpQueue, number>; purposes: string[] }> {
-  const [rows, refs] = await Promise.all([rawFollowUps(), patientRefs()]);
-  const items = rows.map((f) => mapFollowUp(f, refs));
+  const [rows, names] = await Promise.all([rawFollowUps(), staffNames()]);
+  const items = rows.map((f) => mapFollowUp(f, names));
   const totals: Record<FollowUpQueue, number> = { scheduled: 0, completed: 0, missed: 0, failed: 0, awaiting: 0 };
   for (const i of items) totals[i.queue]++;
   return {
@@ -266,9 +260,12 @@ export async function listFollowUps(): Promise<{ items: FollowUp[]; totals: Reco
   };
 }
 
-/** No facility-wide appointments endpoint yet (see BACKEND_NEEDS.md); returns an empty list. */
-export async function listAppointments(): Promise<{ items: Appointment[]; totals: Record<Appointment["group"], number>; available: boolean }> {
-  return { items: [], totals: { upcoming: 0, missed: 0, completed: 0 }, available: false };
+/** Clinic visits from 60 days ago to 300 days ahead. Cancelled visits are left out. */
+export async function listAppointments(): Promise<Appointment[]> {
+  await connection(); // today's date is only known per request
+  const day = (offset: number) => lagosDay(new Date(Date.now() + offset * DAY).toISOString());
+  const rows = await hospital<BAppointment[]>(`/hospital/appointments?from=${day(-60)}&to=${day(300)}`);
+  return rows.filter((a) => a.status !== "cancelled").map(mapAppointment);
 }
 
 const RANGES = [
@@ -278,39 +275,31 @@ const RANGES = [
 ] as const;
 const CATEGORY_COLORS: ReportsData["alertCategories"][number]["color"][] = ["primary", "secondary-berry", "berry-accent", "warning"];
 
-/** Reports are worked out here from calls, follow-ups and alerts (no reports endpoint yet). */
+const rate = (n: number | null) => (n == null ? "—" : `${n.toFixed(1)}%`);
+
 export async function getAllReports(): Promise<Record<string, ReportsData>> {
-  const [calls, fus, alerts, facility] = await Promise.all([rawCalls(), rawFollowUps(), rawAlerts("all"), facilityName()]);
-  const now = Date.now();
-  const out: Record<string, ReportsData> = {};
-  for (const r of RANGES) {
-    const since = now - r.days * DAY;
-    const inRange = (iso: string) => new Date(iso).getTime() >= since;
-    const c = calls.filter((x) => x.call_type !== "family_alert" && inRange(x.created_at));
-    const done = c.filter((x) => x.status === "completed").length;
-    const missed = c.filter(isMissed).length;
-    const f = fus.filter((x) => inRange(x.scheduled_at) && x.status !== "cancelled" && x.status !== "scheduled");
-    const fDone = f.filter((x) => x.status === "completed").length;
-    const fMissed = f.filter((x) => x.status === "no_answer" || x.status === "failed" || x.status === "blocked").length;
-    const a = alerts.filter((x) => inRange(x.created_at));
-    const resolveMs = a.filter((x) => x.resolved_at).map((x) => new Date(x.resolved_at!).getTime() - new Date(x.created_at).getTime());
-    const groups = new Map<string, number>();
-    for (const x of a) {
-      const label = (x.explanation[0] ?? "Other").split(":")[0];
-      groups.set(label, (groups.get(label) ?? 0) + 1);
-    }
-    const cats = [...groups.entries()].sort((p, q) => q[1] - p[1]).slice(0, 4);
-    out[r.key] = {
-      range: r.label,
-      completionRate: { value: pct(fDone, f.length), detail: `${fDone} of ${f.length} due check-ins completed` },
-      responseRate: { value: pct(done, done + missed), detail: `${done} of ${done + missed} calls answered` },
-      missedFollowUps: { value: pct(fMissed, f.length), detail: `${fMissed} missed or failed` },
-      medianResolution: { value: minutes(median(resolveMs)), detail: `${resolveMs.length} alert${resolveMs.length === 1 ? "" : "s"} resolved` },
-      alertCategories: cats.map(([label, count], i) => ({ label, count, percent: Math.round((count / a.length) * 100), color: CATEGORY_COLORS[i] })),
-      facilities: [{ name: facility, calls: c.length, response: pct(done, done + missed), avgResolve: minutes(median(resolveMs)) }],
-    };
-  }
-  return out;
+  const [facility, ...reports] = await Promise.all([facilityName(), ...RANGES.map((r) => hospital<BReport>(`/hospital/reports?days=${r.days}`))]);
+  return Object.fromEntries(
+    RANGES.map((r, i) => {
+      const d = reports[i];
+      const n = d.counts;
+      const resolution = minutes(d.median_resolution_minutes == null ? null : d.median_resolution_minutes * 60_000);
+      return [
+        r.key,
+        {
+          range: r.label,
+          completionRate: { value: rate(d.completion_rate), detail: `${n.follow_ups_completed} of ${n.follow_ups_due} due check-ins completed` },
+          responseRate: { value: rate(d.response_rate), detail: `${n.calls_answered} of ${n.calls_answered + n.calls_missed} calls answered` },
+          missedFollowUps: { value: rate(d.missed_rate), detail: `${n.follow_ups_missed} missed or failed` },
+          medianResolution: { value: resolution, detail: `${n.alerts_resolved} alert${n.alerts_resolved === 1 ? "" : "s"} resolved` },
+          alertCategories: d.alert_categories
+            .slice(0, 4)
+            .map((c, j) => ({ label: c.label, count: c.count, percent: Math.round((c.count / n.alerts) * 100), color: CATEGORY_COLORS[j] })),
+          facilities: [{ name: facility, calls: n.calls, response: rate(d.response_rate), avgResolve: resolution }],
+        },
+      ];
+    }),
+  );
 }
 
 export async function getReports(range: string): Promise<ReportsData> {
@@ -319,18 +308,17 @@ export async function getReports(range: string): Promise<ReportsData> {
 }
 
 export async function listStaff(): Promise<{ staff: StaffMember[]; roles: { code: string; label: string }[]; settings: FacilitySettings }> {
-  const [rows, facility] = await Promise.all([rawStaff(), facilityName()]);
+  const [rows, s] = await Promise.all([rawStaff(), hospital<BSettings>("/hospital/settings")]);
   return {
     staff: rows.map(mapStaff),
     roles: ROLES,
-    // No facility-settings endpoint yet (see BACKEND_NEEDS.md): these mirror the backend's current defaults.
-    settings: {
-      facilityName: facility,
-      callWindow: "Check-in calls at 10:00 WAT",
-      languages: LANGUAGES.map((l) => l.label).join(", "),
-      smsEscalation: true,
-    },
+    settings: { facilityName: s.name, checkinTime: s.checkin_time, languages: s.languages, smsEscalation: s.sms_escalation, phone: s.phone, address: s.address },
   };
+}
+
+/** Colleagues who can be given patients and calls. */
+export async function listAssignableStaff(): Promise<{ id: string; name: string }[]> {
+  return (await rawStaff()).filter((s) => s.is_active && s.role !== "viewer").map((s) => ({ id: s.user_id, name: s.full_name }));
 }
 
 /* ---------- Mother portal ---------- */
@@ -339,21 +327,21 @@ const rawMother = cache(() => backendGet<BMotherMe>("/mother/me", { portal: "mot
 
 async function motherRecord() {
   const me = await rawMother();
-  return { rec: me.records[0] ?? null, guidance: me.emergency_guidance };
+  return { rec: me.records[0] ?? null, guidance: me.emergency_guidance, careLinePhone: me.careline_phone };
 }
 
-function journeyFrom(edd: string | undefined, weeks: number | null | undefined, trimester: 1 | 2 | 3 | null | undefined) {
+function journeyFrom(edd: string | undefined, weeks: number | null | undefined, trimester: 1 | 2 | 3 | null | undefined, days?: number | null) {
   if (!edd) return { week: weeks ?? 0, day: 0, trimester: trimester ?? 1, edd: "—", daysToGo: 0, progress: 0 };
   const today = new Date(`${todayLagos()}T00:00:00Z`).getTime();
   const daysToGo = Math.max(0, Math.round((new Date(`${edd}T00:00:00Z`).getTime() - today) / DAY));
-  const along = Math.min(280, Math.max(0, 280 - daysToGo));
+  const along = Math.min(294, Math.max(0, days ?? 280 - daysToGo));
   return {
     week: weeks ?? Math.floor(along / 7),
     day: along % 7,
     trimester: trimester ?? (along < 13 * 7 ? 1 : along < 28 * 7 ? 2 : 3),
     edd: fmtDate(edd),
     daysToGo,
-    progress: along / 280,
+    progress: Math.min(1, along / 280),
   };
 }
 
@@ -366,13 +354,12 @@ export async function getMotherHome(): Promise<MotherHome> {
   const lastCall = rec?.calls[0];
   return {
     firstName: rec?.first_name ?? "there",
-    journey: journeyFrom(pg?.edd, pg?.weeks, pg?.trimester),
+    journey: journeyFrom(pg?.edd, pg?.weeks, pg?.trimester, pg?.days),
     hospital: rec?.facility.name ?? "your clinic",
     nextAppointment: appt
-      ? { when: fmtDate(appt.date), where: `${APPT_KIND[appt.kind]} visit #${appt.contact_number} • ${rec!.facility.name}`, date: appt.date }
+      ? { when: `${fmtDate(appt.date)}${appt.time ? `, ${appt.time}` : ""}`, where: `${APPT_KIND[appt.kind]} visit #${appt.contact_number} • ${rec!.facility.name}`, date: appt.date }
       : { when: "Not booked yet", where: rec?.facility.name ?? "Your clinic" },
-    // No "next scheduled call" in /mother/me yet (see BACKEND_NEEDS.md).
-    upcomingCall: { when: "Your clinic will call you", phoneHint: "CareLine calls your registered phone" },
+    upcomingCall: { when: rec?.next_call_at ? fmtDateTime(rec.next_call_at) : "Your clinic will call you", phoneHint: "CareLine calls your registered phone" },
     reminders: [
       { icon: "medication", text: "Take your iron and folic acid tablets every day, as your clinic told you." },
       ...(guidance[0] ? [{ icon: "emergency", text: guidance[0], urgent: true }] : []),
@@ -410,21 +397,27 @@ export async function getMotherHistory(): Promise<MotherHistoryItem[]> {
   });
 }
 
-/** /mother/me only gives a first name; the rest needs a profile endpoint (BACKEND_NEEDS.md). */
-export async function getMotherProfile(): Promise<{ profile: MotherProfile; languages: string[]; editable: boolean }> {
-  const { rec } = await motherRecord();
+export async function getMotherProfile(): Promise<{ profile: MotherProfile; languages: { code: string; label: string }[] }> {
+  const p = await backendGet<BMotherProfile>("/mother/profile", { portal: "mother" });
+  const ec = p.emergency_contact;
   return {
-    profile: { name: rec?.first_name ?? "", phone: "", language: "", address: "", emergencyName: "", emergencyPhone: "" },
-    languages: LANGUAGES.map((l) => l.label),
-    editable: false,
+    profile: {
+      name: p.full_name,
+      phone: p.phone,
+      language: p.language,
+      address: [p.address, p.landmark].filter(Boolean).join(" • ") || "Not recorded",
+      emergencyName: ec ? `${ec.name}${ec.relationship ? ` (${ec.relationship})` : ""}` : "Not recorded",
+      emergencyPhone: ec?.phone ?? "",
+    },
+    languages: LANGUAGES.filter((l) => p.languages.includes(l.code) || l.code === p.language),
   };
 }
 
 export async function getMotherSupport(): Promise<MotherSupport> {
-  const { rec, guidance } = await motherRecord();
+  const { rec, guidance, careLinePhone } = await motherRecord();
   return {
-    // No CareLine hotline number in the API yet (BACKEND_NEEDS.md); falls back to the clinic's phone.
-    careLinePhone: rec?.facility.phone ?? "112",
+    // Until a CareLine number is set up, this button rings the clinic.
+    careLinePhone: careLinePhone ?? rec?.facility.phone ?? "112",
     facilityName: rec?.facility.name ?? "Your clinic",
     facilityAddress: rec?.facility.address ?? "",
     facilityPhone: rec?.facility.phone ?? "112",

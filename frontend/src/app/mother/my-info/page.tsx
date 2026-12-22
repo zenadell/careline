@@ -8,12 +8,12 @@ export const instant = false;
 export const metadata = { title: "About Me — CareLine Mother" };
 
 export default async function MotherMyInfoPage() {
-  const [{ profile, languages, editable }, support] = await Promise.all([getMotherProfile(), getMotherSupport()]);
+  const [{ profile, languages }, support] = await Promise.all([getMotherProfile(), getMotherSupport()]);
   return (
     <MobileFrame>
       <MobileHeader title="About me" subtitle="How CareLine reaches you, and how this app looks." icon="person-heart" />
       <Content>
-        <MyInfoForm profile={profile} languages={languages} editable={editable} clinicPhone={support.facilityPhone} />
+        <MyInfoForm profile={profile} languages={languages} clinicPhone={support.facilityPhone} />
       </Content>
     </MobileFrame>
   );

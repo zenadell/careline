@@ -100,6 +100,7 @@ export interface Alert {
   status: Labelled; // Unacknowledged / Acknowledged / Resolved
   state: "open" | "acknowledged" | "resolved";
   detected: string;
+  source: "call" | "callback_request";
   callId?: string;
   callSummary: string;
   ruleCode: string;
@@ -156,6 +157,7 @@ export interface FollowUp {
   patientRef?: string;
   patientName: string;
   purpose: Labelled;
+  attempts: string;
   worker: string;
   status: Labelled;
   cancellable?: boolean;
@@ -168,6 +170,8 @@ export interface NewFollowUpInput {
   date: string;
   /** HH:mm, West Africa Time */
   time: string;
+  /** Staff user id. */
+  assignedTo?: string;
 }
 
 /** Matches PatientRegisterIn in backend/app/schemas.py. */
@@ -191,13 +195,12 @@ export interface Appointment {
   id: string;
   group: "upcoming" | "missed" | "completed";
   patientId: string;
+  patientRef: string;
   patientName: string;
   date: string; // ISO date yyyy-mm-dd
-  time: string; // HH:mm
-  whenLabel: string;
+  time: string; // HH:mm, or "" until staff set one
   visitType: string;
   reminder: Labelled;
-  action: "reschedule" | "move-earlier";
 }
 
 export interface StaffMember {
@@ -213,9 +216,12 @@ export interface StaffMember {
 
 export interface FacilitySettings {
   facilityName: string;
-  callWindow: string;
-  languages: string;
+  /** HH:mm, West Africa Time */
+  checkinTime: string;
+  languages: string[]; // codes
   smsEscalation: boolean;
+  phone: string;
+  address: string;
 }
 
 export interface DashboardStats {
@@ -302,7 +308,7 @@ export interface MotherHistoryItem {
 export interface MotherProfile {
   name: string;
   phone: string;
-  language: string;
+  language: string; // code
   address: string;
   emergencyName: string;
   emergencyPhone: string;

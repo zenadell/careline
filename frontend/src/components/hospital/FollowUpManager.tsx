@@ -24,12 +24,14 @@ export function FollowUpManager({
   items: initial,
   purposes,
   patients,
+  staff,
   canSchedule,
 }: {
   items: FollowUp[];
   totals: Record<FollowUpQueue, number>;
   purposes: string[];
   patients: { id: string; name: string; ref: string }[];
+  staff: { id: string; name: string }[];
   canSchedule: boolean;
 }) {
   const router = useRouter();
@@ -72,7 +74,7 @@ export function FollowUpManager({
               <table className="w-full text-left border-collapse">
                 <thead className="bg-surface-subtle border-b border-outline-variant">
                   <tr>
-                    {["Date & Time (WAT)", "Patient", "Call Purpose", "Attempts", "Status", ""].map((h) => (
+                    {["Date & Time (WAT)", "Patient", "Call Purpose", "Assigned To", "Attempts", "Status", ""].map((h) => (
                       <th key={h} scope="col" className="px-gutter-md py-3 font-label text-label-md text-on-surface">
                         {h}
                       </th>
@@ -91,6 +93,7 @@ export function FollowUpManager({
                         <Pill tone={r.purpose.tone} dot={false}>{r.purpose.label}</Pill>
                       </td>
                       <td className="px-gutter-md py-3 text-body-md text-on-surface">{r.worker}</td>
+                      <td className="px-gutter-md py-3 text-body-md text-on-surface whitespace-nowrap">{r.attempts}</td>
                       <td className="px-gutter-md py-3">
                         <Pill tone={r.status.tone}>{r.status.label}</Pill>
                       </td>
@@ -122,7 +125,7 @@ export function FollowUpManager({
                   ))}
                   {rows.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="px-gutter-md py-section text-center text-body-md text-text-secondary">
+                      <td colSpan={7} className="px-gutter-md py-section text-center text-body-md text-text-secondary">
                         Nothing in this queue.
                       </td>
                     </tr>
@@ -148,8 +151,8 @@ export function FollowUpManager({
               const patient = patients.find((p) => p.id === patientId);
               setBusy(true);
               try {
-                const created = await scheduleFollowUp({ patientId, reason: String(f.get("purpose")), date: String(f.get("date")), time: String(f.get("time")) });
-                setItems((prev) => [{ ...created, patientName: patient?.name ?? created.patientName, patientRef: patient?.ref }, ...prev]);
+                const created = await scheduleFollowUp({ patientId, reason: String(f.get("purpose")), date: String(f.get("date")), time: String(f.get("time")), assignedTo: String(f.get("assigned")) });
+                setItems((prev) => [{ ...created, worker: staff.find((s) => s.id === String(f.get("assigned")))?.name ?? created.worker }, ...prev]);
                 setTab("scheduled");
                 toast(`Voice call scheduled for ${patient?.name ?? "the patient"}`);
                 router.refresh();
@@ -175,6 +178,17 @@ export function FollowUpManager({
               <select name="purpose" className={field}>
                 {purposes.map((p) => (
                   <option key={p}>{p}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-md text-on-surface">Assigned worker</span>
+              <select name="assigned" className={field}>
+                <option value="">Her usual worker, if she has one</option>
+                {staff.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
                 ))}
               </select>
             </label>

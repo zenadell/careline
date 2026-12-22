@@ -91,6 +91,10 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
                 <dd className="text-body-md text-on-surface">{p.facility}</dd>
               </div>
               <div>
+                <dt className={lbl}>Assigned Healthcare Worker</dt>
+                <dd className="text-body-md text-on-surface">{p.assignedWorker}</dd>
+              </div>
+              <div>
                 <dt className={lbl}>Next CareLine Call</dt>
                 <dd className="text-body-md text-on-surface">{p.nextFollowUp}</dd>
               </div>
