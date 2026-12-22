@@ -9,13 +9,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import secrets
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy import func, select
 
 from .config import get_settings
 from .crypto import hash_password, phone_index
-from .db import TenantContext, apply_context, transaction
+from .db import TenantContext, transaction
 from .models import (
     Appointment,
     Consent,
@@ -28,6 +28,7 @@ from .models import (
     User,
 )
 from .rules import pregnancy as preg
+from .services.appointments import LAGOS
 
 DEMO_PASSWORD = "CareLine-Demo-2026!"  # dev seed only; refused in production
 
@@ -95,8 +96,14 @@ async def seed_demo() -> None:
             db.add(pg)
             await db.flush()
             for n, wk, d in preg.anc_schedule(lmp, today):
-                db.add(Appointment(hospital_id=hid, patient_id=pt.id, pregnancy_id=pg.id, contact_number=n,
-                                   gestational_week=wk, scheduled_for=d))
+                visit = Appointment(hospital_id=hid, patient_id=pt.id, pregnancy_id=pg.id, contact_number=n,
+                                    gestational_week=wk, scheduled_for=d, scheduled_time=time(9, 0))
+                db.add(visit)
+                await db.flush()
+                if d - timedelta(days=2) > today + timedelta(days=2):
+                    db.add(FollowUp(hospital_id=hid, patient_id=pt.id, call_type="checkin", appointment_id=visit.id,
+                                    scheduled_at=datetime.combine(d - timedelta(days=2), time(10, 0), LAGOS),
+                                    reason="Routine antenatal check-in"))
             for ct in ("data_processing", "automated_calls", "sms"):
                 db.add(Consent(hospital_id=hid, patient_id=pt.id, consent_type=ct, granted=True, method="written"))
             db.add(EmergencyContact(hospital_id=hid, patient_id=pt.id, name=cname, relationship=rel, phone=cphone,

@@ -1,0 +1,38 @@
+/**
+ * Server-side calls to the backend (used by pages while they render).
+ *
+ * The browser's session cookie is forwarded so the backend knows who is asking.
+ * Pages call the backend directly (CARELINE_API_URL), not through the /api proxy.
+ */
+import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { ApiError, toApiError } from "./errors";
+
+/** Where the backend runs. Server-only setting; defaults to the local dev backend. */
+const BACKEND = process.env.CARELINE_API_URL ?? "http://127.0.0.1:8000";
+
+const FORWARDED = ["careline_session", "careline_csrf"];
+
+export async function backendGet<T>(path: string, opts: { portal: "hospital" | "mother" | "admin"; allow404?: boolean } = { portal: "hospital" }): Promise<T> {
+  const jar = await cookies();
+  const cookie = FORWARDED.map((n) => (jar.get(n) ? `${n}=${jar.get(n)!.value}` : "")).filter(Boolean).join("; ");
+  const ua = (await headers()).get("user-agent") ?? "";
+  const res = await fetch(`${BACKEND}/api/v1${path}`, {
+    headers: { cookie, accept: "application/json", "user-agent": ua },
+    cache: "no-store",
+  });
+  if (res.ok) return (await res.json()) as T;
+
+  const err = await toApiError(res);
+  const login = opts.portal === "mother" ? "/mother/login" : opts.portal === "admin" ? "/admin/login" : "/login";
+  // Not signed in, session expired, MFA still pending, or a password change is due → sign-in page.
+  if (res.status === 401) redirect(`${login}?reason=${encodeURIComponent(err.message)}`);
+  if (res.status === 403 && /password change/i.test(err.message)) redirect(`${login}?step=password`);
+  // Signed in to the other portal (e.g. a mother's session on a hospital page), or lost facility access.
+  if (res.status === 403 && /facility|administrator|admin|portal only/i.test(err.message)) {
+    const reason = /portal only/i.test(err.message) ? "Please sign in to continue." : err.message;
+    redirect(`${login}?reason=${encodeURIComponent(reason)}`);
+  }
+  if (res.status === 404 && opts.allow404) return null as T;
+  throw new ApiError(res.status, err.message, err.fields);
+}

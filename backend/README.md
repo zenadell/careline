@@ -51,7 +51,7 @@ Set `CARELINE_TELEPHONY=livekit` and the `CARELINE_LIVEKIT_*` values in `.env`, 
 
 ## Tests
 
-`uv run pytest`: 48 tests against a real PostgreSQL test database (`careline_test`, rebuilt on each run). They
+`uv run pytest`: 67 tests against a real PostgreSQL test database (`careline_test`, rebuilt on each run). They
 cover tenant isolation, encryption at rest, auth, lockout, MFA, CSRF, roles, audit tampering, the full demo
 scenario, consent, delivery, admin approval, mother OTP, the voice API and the rules engine.
 

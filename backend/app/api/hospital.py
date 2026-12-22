@@ -8,16 +8,17 @@ import secrets
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, or_, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from sqlalchemy import case, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..crypto import hash_password, phone_index
+from ..crypto import hash_password, mask_phone, phone_index
 from ..db import TenantContext, get_db, transaction
 from ..models import (
     Alert,
+    AlertNote,
     Appointment,
     Assessment,
     AuditLog,
@@ -35,9 +36,12 @@ from ..models import (
 )
 from ..rules import pregnancy as preg
 from ..schemas import (
+    AlertNoteIn,
+    AppointmentUpdateIn,
     AssignIn,
     ConsentChangeIn,
     DeliveryIn,
+    FacilitySettingsIn,
     FollowUpIn,
     PatientRegisterIn,
     PatientUpdateIn,
@@ -46,22 +50,18 @@ from ..schemas import (
     StaffUpdateIn,
 )
 from ..security import ROLE_PERMISSIONS, Principal, client_ip, hospital_user, require
-from ..services import audit, scheduler
+from ..services import appointments as visits
+from ..services import audit, reports, scheduler
 from ..services.scheduler import latest_consent
 
 router = APIRouter(prefix="/api/v1/hospital", tags=["hospital"])
 
-LAGOS = timezone(timedelta(hours=1))  # West Africa Time, no DST
-CHECKIN_HOUR = time(10, 0, tzinfo=LAGOS)
+LAGOS = visits.LAGOS
 PNC_DAYS = [1, 3, 10, 42]  # 24 h, day 3, days 7-14, week 6 (WHO postnatal contacts)
 
 
 def _today() -> date:
     return datetime.now(LAGOS).date()
-
-
-def mask_phone(phone: str | None) -> str:
-    return f"{phone[:7]}***{phone[-3:]}" if phone and len(phone) > 10 else "***"
 
 
 async def _audit(db, p: Principal, request: Request, action: str, entity_type: str, entity_id, **details):
@@ -76,6 +76,26 @@ async def _patient_or_404(db: AsyncSession, patient_id: uuid.UUID) -> Patient:
     return patient
 
 
+async def _check_assignee(db: AsyncSession, user_id: uuid.UUID, permission: str = "followups:write") -> None:
+    """Work can only be assigned to an active colleague at this facility who is allowed to do it."""
+    m = (await db.execute(select(Membership).join(User, User.id == Membership.user_id).where(
+        Membership.user_id == user_id, Membership.is_active.is_(True), User.is_active.is_(True)))).scalar_one_or_none()
+    if m is None or permission not in ROLE_PERMISSIONS.get(m.role, set()):
+        raise HTTPException(422, "That person cannot be assigned patients or calls at this facility")
+
+
+async def _check_language(db: AsyncSession, p: Principal, language: str) -> None:
+    if language not in (await db.get(Hospital, p.hospital_id)).languages:
+        raise HTTPException(422, "Your facility has turned this call language off. Choose another, or change it in Settings.")
+
+
+async def _page(db: AsyncSession, response: Response, stmt, limit: int, offset: int) -> list:
+    """One page of rows. The total goes in the X-Total-Count header, so the body stays a plain list."""
+    total = (await db.execute(select(func.count()).select_from(stmt.order_by(None).subquery()))).scalar_one()
+    response.headers["X-Total-Count"] = str(total)
+    return (await db.execute(stmt.limit(limit).offset(offset))).all()
+
+
 # --- dashboard --------------------------------------------------------------------------
 
 @router.get("/dashboard")
@@ -88,8 +108,8 @@ async def dashboard(p: Principal = Depends(require("patients:read")), db: AsyncS
 
     open_alerts = (await db.execute(select(Alert.severity, func.count()).where(Alert.status != "resolved")
                                     .group_by(Alert.severity))).all()
-    recent = (await db.execute(select(Alert, Patient.full_name).outerjoin(Patient, Patient.id == Alert.patient_id)
-                               .where(Alert.status != "resolved").order_by(Alert.created_at.desc()).limit(5))).all()
+    recent = (await db.execute(_alert_select().where(Alert.status != "resolved")
+                               .order_by(Alert.created_at.desc()).limit(5))).all()
     return {
         "hospital": {"id": str(hospital.id), "name": hospital.name},
         "patients_active": await count(select(func.count()).select_from(Patient).where(Patient.status == "active")),
@@ -98,7 +118,7 @@ async def dashboard(p: Principal = Depends(require("patients:read")), db: AsyncS
         "follow_ups_due_today": await count(select(func.count()).select_from(FollowUp).where(
             FollowUp.status == "scheduled", FollowUp.scheduled_at < start + timedelta(days=1))),
         "calls_today": await count(select(func.count()).select_from(Call).where(Call.created_at >= start)),
-        "recent_alerts": [_alert_row(a, name) for a, name in recent],
+        "recent_alerts": [_alert_row(*r) for r in recent],
     }
 
 
@@ -154,9 +174,17 @@ async def update_staff(user_id: uuid.UUID, body: StaffUpdateIn, request: Request
 
 # --- patients --------------------------------------------------------------------------------
 
+def _area(address: str | None) -> str | None:
+    """Town only. Lists show many patients at once, so the full address stays on the (audited) profile."""
+    parts = [x.strip() for x in (address or "").split(",") if x.strip()]
+    return ", ".join(parts[1:][-2:]) or None
+
+
 def _patient_row(pt: Patient, lmp: date | None, edd: date | None, pg_status: str | None) -> dict:
     row = {"id": str(pt.id), "hospital_number": pt.hospital_number, "full_name": pt.full_name,
-           "phone": mask_phone(pt.phone), "language": pt.language, "status": pt.status}
+           "phone": mask_phone(pt.phone), "language": pt.language, "status": pt.status,
+           "age": preg.age_on(pt.date_of_birth, _today()), "area": _area(pt.address),
+           "assigned_to": str(pt.assigned_to) if pt.assigned_to else None}
     if lmp:
         row |= {"edd": edd.isoformat(), "pregnancy_status": pg_status,
                 "gestational_weeks": preg.gestational_weeks(lmp, _today()) if pg_status == "active" else None}
@@ -168,7 +196,11 @@ async def list_patients(q: str = Query("", max_length=100), limit: int = Query(5
                         p: Principal = Depends(require("patients:read")), db: AsyncSession = Depends(get_db)):
     latest_pg = (select(Pregnancy).ext(distinct_on(Pregnancy.patient_id))
                  .order_by(Pregnancy.patient_id, Pregnancy.created_at.desc()).subquery())
-    stmt = (select(Patient, latest_pg.c.lmp, latest_pg.c.edd, latest_pg.c.status.label("pg_status"))
+    next_fu = (select(func.min(FollowUp.scheduled_at)).where(FollowUp.patient_id == Patient.id,
+                                                             FollowUp.status == "scheduled").scalar_subquery())
+    has_alert = exists().where(Alert.patient_id == Patient.id, Alert.status != "resolved")
+    stmt = (select(Patient, latest_pg.c.lmp, latest_pg.c.edd, latest_pg.c.status.label("pg_status"),
+                   next_fu.label("next_fu"), has_alert.label("has_alert"))
             .outerjoin(latest_pg, latest_pg.c.patient_id == Patient.id))
     if q:
         conds = [Patient.full_name.ilike(f"%{q}%"), Patient.hospital_number.ilike(f"%{q}%")]
@@ -178,17 +210,8 @@ async def list_patients(q: str = Query("", max_length=100), limit: int = Query(5
             pass
         stmt = stmt.where(or_(*conds))
     rows = (await db.execute(stmt.order_by(Patient.created_at.desc()).limit(limit))).all()
-    return [_patient_row(pt, lmp, edd, pg_status) for pt, lmp, edd, pg_status in rows]
-
-
-def _followup_times(lmp: date, today: date) -> list[datetime]:
-    """A check-in call 2 days before each upcoming ANC contact, plus one in 2 days' time."""
-    times = [datetime.combine(today + timedelta(days=2), CHECKIN_HOUR)]
-    for _, _, d in preg.anc_schedule(lmp, today):
-        t = datetime.combine(d - timedelta(days=2), CHECKIN_HOUR)
-        if t.date() > today + timedelta(days=2):
-            times.append(t)
-    return times
+    return [_patient_row(pt, lmp, edd, pg_status) | {"next_follow_up_at": nxt, "open_alert": alert}
+            for pt, lmp, edd, pg_status, nxt, alert in rows]
 
 
 @router.post("/patients", status_code=201)
@@ -201,20 +224,24 @@ async def register_patient(body: PatientRegisterIn, request: Request,
         raise HTTPException(422, str(e)) from None
     if (await db.execute(select(Patient.id).where(Patient.hospital_number == body.hospital_number))).first():
         raise HTTPException(409, "A patient with this hospital number already exists")
+    await _check_language(db, p, body.language)
+    if body.assigned_to:
+        await _check_assignee(db, body.assigned_to)
 
     pt = Patient(hospital_id=p.hospital_id, hospital_number=body.hospital_number, full_name=body.full_name,
                  phone=body.phone, phone_index=phone_index(body.phone), date_of_birth=body.date_of_birth,
                  language=body.language, address=body.address or None, landmark=body.landmark or None,
-                 created_by=p.user_id)
+                 assigned_to=body.assigned_to, created_by=p.user_id)
     db.add(pt)
     await db.flush()
     pg = Pregnancy(hospital_id=p.hospital_id, patient_id=pt.id, lmp=body.lmp, edd=preg.edd_from_lmp(body.lmp),
                    gravida=body.gravida, parity=body.parity)
     db.add(pg)
     await db.flush()
-    for n, wk, d in preg.anc_schedule(body.lmp, today):
-        db.add(Appointment(hospital_id=p.hospital_id, patient_id=pt.id, pregnancy_id=pg.id, kind="anc",
-                           contact_number=n, gestational_week=wk, scheduled_for=d))
+    appts = [Appointment(hospital_id=p.hospital_id, patient_id=pt.id, pregnancy_id=pg.id, kind="anc",
+                         contact_number=n, gestational_week=wk, scheduled_for=d)
+             for n, wk, d in preg.anc_schedule(body.lmp, today)]
+    db.add_all(appts)
     c = body.consent
     for ctype, granted in [("data_processing", c.data_processing), ("automated_calls", c.automated_calls),
                            ("sms", c.sms), ("call_recording", c.call_recording)]:
@@ -226,9 +253,18 @@ async def register_patient(body: PatientRegisterIn, request: Request,
                                 relationship=ec.relationship, phone=ec.phone, language=ec.language))
     scheduled = 0
     if body.auto_schedule_checkins and c.automated_calls:
-        for t in _followup_times(body.lmp, today):
-            db.add(FollowUp(hospital_id=p.hospital_id, patient_id=pt.id, call_type="checkin", scheduled_at=t,
-                            reason="Routine antenatal check-in", created_by=p.user_id))
+        # One check-in in 2 days' time, then one 2 days before each later visit.
+        await db.flush()
+        at = await visits.checkin_time(db, p.hospital_id)
+        first = today + timedelta(days=2)
+        plan = [(first, None)] + [(a.scheduled_for - timedelta(days=2), a.id) for a in appts
+                                  if a.scheduled_for - timedelta(days=2) >= first]
+        if len(plan) > 1 and plan[1][0] == first:
+            plan.pop(0)  # that visit's own reminder already falls on the first day
+        for day, appt_id in plan:
+            db.add(FollowUp(hospital_id=p.hospital_id, patient_id=pt.id, call_type="checkin",
+                            scheduled_at=datetime.combine(day, at, LAGOS), appointment_id=appt_id,
+                            reason="Routine antenatal check-in", assigned_to=body.assigned_to, created_by=p.user_id))
             scheduled += 1
     await db.flush()
     await _audit(db, p, request, "patient.registered", "patient", pt.id, follow_ups=scheduled)
@@ -266,7 +302,8 @@ async def get_patient(patient_id: uuid.UUID, request: Request, p: Principal = De
     return {
         "patient": {"id": str(pt.id), "hospital_number": pt.hospital_number, "full_name": pt.full_name,
                     "phone": pt.phone, "date_of_birth": pt.date_of_birth, "language": pt.language,
-                    "address": pt.address, "landmark": pt.landmark, "status": pt.status},
+                    "address": pt.address, "landmark": pt.landmark, "status": pt.status,
+                    "assigned_to": str(pt.assigned_to) if pt.assigned_to else None},
         "pregnancies": [{"id": str(g.id), "lmp": g.lmp, "edd": g.edd, "status": g.status, "gravida": g.gravida,
                          "parity": g.parity, "delivery_date": g.delivery_date,
                          "gestational_weeks": preg.gestational_weeks(g.lmp, _today()) if g.status == "active" else None}
@@ -275,11 +312,12 @@ async def get_patient(patient_id: uuid.UUID, request: Request, p: Principal = De
                                 "language": c.language} for c in contacts],
         "consent": current_consent,
         "appointments": [{"id": str(a.id), "kind": a.kind, "contact_number": a.contact_number,
-                          "gestational_week": a.gestational_week, "date": a.scheduled_for, "status": a.status}
+                          "gestational_week": a.gestational_week, "date": a.scheduled_for,
+                          "time": visits.hhmm(a.scheduled_time), "status": a.status}
                          for a in appts],
-        "follow_ups": [_followup_row(f) for f in fus],
-        "calls": [_call_row(c) for c in calls],
-        "alerts": [_alert_row(a) for a in alerts],
+        "follow_ups": [_followup_row(f, pt.full_name, pt.hospital_number) for f in fus],
+        "calls": [_call_row(c, pt.full_name) for c in calls],
+        "alerts": [_alert_row(a, pt.full_name, pt.hospital_number) for a in alerts],
         "timeline": timeline,
     }
 
@@ -289,6 +327,13 @@ async def update_patient(patient_id: uuid.UUID, body: PatientUpdateIn, request: 
                          p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db)):
     pt = await _patient_or_404(db, patient_id)
     changed = []
+    if body.language and body.language != pt.language:
+        await _check_language(db, p, body.language)
+    if "assigned_to" in body.model_fields_set:
+        if body.assigned_to:
+            await _check_assignee(db, body.assigned_to)
+        pt.assigned_to = body.assigned_to
+        changed.append("assigned_to")
     for field in ("full_name", "language", "address", "landmark", "status"):
         v = getattr(body, field)
         if v is not None:
@@ -337,55 +382,68 @@ async def record_delivery(patient_id: uuid.UUID, body: DeliveryIn, request: Requ
                                                        FollowUp.call_type == "checkin"))).scalars():
         fu.status, fu.last_error = "cancelled", "delivered"
     calls_ok = await latest_consent(db, pt.id, "automated_calls")
+    at = await visits.checkin_time(db, p.hospital_id)
     for i, days in enumerate(PNC_DAYS, start=1):
         d = body.delivery_date + timedelta(days=days)
         if d >= _today():
-            db.add(Appointment(hospital_id=p.hospital_id, patient_id=pt.id, pregnancy_id=pg.id, kind="pnc",
-                               contact_number=i, scheduled_for=d))
+            visit = Appointment(hospital_id=p.hospital_id, patient_id=pt.id, pregnancy_id=pg.id, kind="pnc",
+                                contact_number=i, scheduled_for=d)
+            db.add(visit)
             if calls_ok:
+                await db.flush()
                 db.add(FollowUp(hospital_id=p.hospital_id, patient_id=pt.id, call_type="checkin",
-                                scheduled_at=datetime.combine(d, CHECKIN_HOUR), reason="Postnatal check-in",
-                                created_by=p.user_id))
+                                scheduled_at=datetime.combine(d, at, LAGOS), reason="Postnatal check-in",
+                                appointment_id=visit.id, assigned_to=pt.assigned_to, created_by=p.user_id))
     await _audit(db, p, request, "pregnancy.delivered", "patient", pt.id)
     return {"ok": True}
 
 
 # --- follow-ups and calls --------------------------------------------------------------------------
 
-def _followup_row(f: FollowUp, name: str | None = None) -> dict:
+def _followup_row(f: FollowUp, name: str | None = None, number: str | None = None) -> dict:
     return {"id": str(f.id), "patient_id": str(f.patient_id), "patient_name": name, "call_type": f.call_type,
             "scheduled_at": f.scheduled_at, "status": f.status, "attempts": f.attempts, "reason": f.reason,
-            "last_error": f.last_error}
+            "last_error": f.last_error, "hospital_number": number,
+            "assigned_to": str(f.assigned_to) if f.assigned_to else None}
 
 
 def _call_row(c: Call, name: str | None = None) -> dict:
     return {"id": str(c.id), "patient_id": str(c.patient_id) if c.patient_id else None, "patient_name": name,
             "direction": c.direction, "call_type": c.call_type, "status": c.status, "provider": c.provider,
-            "outcome": c.outcome, "created_at": c.created_at, "started_at": c.started_at, "ended_at": c.ended_at}
+            "outcome": c.outcome, "created_at": c.created_at, "started_at": c.started_at, "ended_at": c.ended_at,
+            "language": c.language, "duration_seconds": max(0, round((c.ended_at - c.started_at).total_seconds()))
+            if c.started_at and c.ended_at else None}
 
 
 @router.get("/follow-ups")
-async def list_follow_ups(status: str = Query("", max_length=20), p: Principal = Depends(require("patients:read")),
-                          db: AsyncSession = Depends(get_db)):
-    stmt = select(FollowUp, Patient.full_name).join(Patient, Patient.id == FollowUp.patient_id)
+async def list_follow_ups(response: Response, status: str = Query("", max_length=20),
+                          limit: int = Query(200, ge=1, le=200), offset: int = Query(0, ge=0),
+                          p: Principal = Depends(require("patients:read")), db: AsyncSession = Depends(get_db)):
+    stmt = select(FollowUp, Patient.full_name, Patient.hospital_number).join(Patient, Patient.id == FollowUp.patient_id)
     if status:
         stmt = stmt.where(FollowUp.status == status)
-    rows = (await db.execute(stmt.order_by(FollowUp.scheduled_at).limit(200))).all()
-    return [_followup_row(f, n) for f, n in rows]
+    # Waiting calls first (soonest at the top), then finished ones, newest first.
+    waiting = FollowUp.status.in_(("scheduled", "dispatching", "in_progress"))
+    order = (waiting.desc(), case((waiting, FollowUp.scheduled_at)).asc(), FollowUp.scheduled_at.desc(), FollowUp.id)
+    return [_followup_row(*r) for r in await _page(db, response, stmt.order_by(*order), limit, offset)]
 
 
-async def _schedule(db, p, request, patient_id, at: datetime, reason: str) -> FollowUp:
+async def _schedule(db, p, request, patient_id, at: datetime, reason: str,
+                    assigned_to: uuid.UUID | None = None) -> tuple[FollowUp, Patient]:
     pt = await _patient_or_404(db, patient_id)
     if pt.status != "active":
         raise HTTPException(409, "Patient is not active")
     if not await latest_consent(db, pt.id, "automated_calls"):
         raise HTTPException(409, "The patient has not consented to automated calls")
+    if assigned_to:
+        await _check_assignee(db, assigned_to)
     fu = FollowUp(hospital_id=p.hospital_id, patient_id=pt.id, call_type="checkin", scheduled_at=at,
-                  reason=reason or "Scheduled by staff", created_by=p.user_id)
+                  reason=reason or "Scheduled by staff", assigned_to=assigned_to or pt.assigned_to,
+                  created_by=p.user_id)
     db.add(fu)
     await db.flush()
     await _audit(db, p, request, "follow_up.scheduled", "follow_up", fu.id, patient_id=str(pt.id))
-    return fu
+    return fu, pt
 
 
 @router.post("/patients/{patient_id}/follow-ups", status_code=201)
@@ -394,8 +452,8 @@ async def schedule_follow_up(patient_id: uuid.UUID, body: FollowUpIn, request: R
     at = body.scheduled_at if body.scheduled_at.tzinfo else body.scheduled_at.replace(tzinfo=LAGOS)
     if at < datetime.now(timezone.utc) - timedelta(minutes=5):
         raise HTTPException(422, "Choose a time in the future")
-    fu = await _schedule(db, p, request, patient_id, at, body.reason)
-    return _followup_row(fu)
+    fu, pt = await _schedule(db, p, request, patient_id, at, body.reason, body.assigned_to)
+    return _followup_row(fu, pt.full_name, pt.hospital_number)
 
 
 @router.post("/patients/{patient_id}/call-now", status_code=201)
@@ -404,8 +462,8 @@ async def call_now(patient_id: uuid.UUID, request: Request, p: Principal = Depen
     # audit lock in its own transactions) can claim it right away. Doing this from the request's
     # transaction, or from a background task that runs before that transaction ends, deadlocks.
     async with transaction(TenantContext(hospital_id=p.hospital_id)) as db:
-        fu = await _schedule(db, p, request, patient_id, datetime.now(timezone.utc), "Call now (staff request)")
-        row = _followup_row(fu)
+        fu, pt = await _schedule(db, p, request, patient_id, datetime.now(timezone.utc), "Call now (staff request)")
+        row = _followup_row(fu, pt.full_name, pt.hospital_number)
     await scheduler.run_once()
     return row
 
@@ -424,10 +482,11 @@ async def cancel_follow_up(follow_up_id: uuid.UUID, request: Request,
 
 
 @router.get("/calls")
-async def list_calls(p: Principal = Depends(require("calls:read")), db: AsyncSession = Depends(get_db)):
-    rows = (await db.execute(select(Call, Patient.full_name).outerjoin(Patient, Patient.id == Call.patient_id)
-                             .order_by(Call.created_at.desc()).limit(200))).all()
-    return [_call_row(c, n) for c, n in rows]
+async def list_calls(response: Response, limit: int = Query(200, ge=1, le=200), offset: int = Query(0, ge=0),
+                     p: Principal = Depends(require("calls:read")), db: AsyncSession = Depends(get_db)):
+    stmt = (select(Call, Patient.full_name).outerjoin(Patient, Patient.id == Call.patient_id)
+            .order_by(Call.created_at.desc(), Call.id))
+    return [_call_row(c, n) for c, n in await _page(db, response, stmt, limit, offset)]
 
 
 @router.get("/calls/{call_id}")
@@ -456,25 +515,34 @@ async def get_call(call_id: uuid.UUID, request: Request, p: Principal = Depends(
 
 # --- alerts ----------------------------------------------------------------------------------------
 
-def _alert_row(a: Alert, name: str | None = None) -> dict:
+def _alert_select():
+    return (select(Alert, Patient.full_name, Patient.hospital_number, Assessment.matched_rules)
+            .outerjoin(Patient, Patient.id == Alert.patient_id)
+            .outerjoin(Assessment, Assessment.id == Alert.assessment_id))
+
+
+def _alert_row(a: Alert, name: str | None = None, number: str | None = None, rules: list | None = None) -> dict:
     return {"id": str(a.id), "patient_id": str(a.patient_id) if a.patient_id else None, "patient_name": name,
-            "call_id": str(a.call_id), "severity": a.severity, "status": a.status, "explanation": a.explanation,
+            "hospital_number": number, "source": a.source, "matched_rules": rules or [],
+            "call_id": str(a.call_id) if a.call_id else None, "severity": a.severity, "status": a.status, "explanation": a.explanation,
             "assigned_to": str(a.assigned_to) if a.assigned_to else None, "created_at": a.created_at,
             "acknowledged_at": a.acknowledged_at, "resolved_at": a.resolved_at,
             "resolution_action": a.resolution_action}
 
 
 @router.get("/alerts")
-async def list_alerts(status: str = Query("active", pattern="^(active|open|acknowledged|resolved|all)$"),
+async def list_alerts(response: Response,
+                      status: str = Query("active", pattern="^(active|open|acknowledged|resolved|all)$"),
+                      limit: int = Query(200, ge=1, le=200), offset: int = Query(0, ge=0),
                       p: Principal = Depends(require("alerts:read")), db: AsyncSession = Depends(get_db)):
-    stmt = select(Alert, Patient.full_name).outerjoin(Patient, Patient.id == Alert.patient_id)
+    stmt = _alert_select()
     if status == "active":
         stmt = stmt.where(Alert.status != "resolved")
     elif status != "all":
         stmt = stmt.where(Alert.status == status)
-    # Red first, then oldest first: the longest-waiting danger case is at the top.
-    rows = (await db.execute(stmt.order_by((Alert.severity == "red").desc(), Alert.created_at).limit(200))).all()
-    return [_alert_row(a, n) for a, n in rows]
+    # Unresolved first, then red, then oldest: the longest-waiting danger case is always at the top.
+    stmt = stmt.order_by(Alert.status == "resolved", (Alert.severity == "red").desc(), Alert.created_at, Alert.id)
+    return [_alert_row(*r) for r in await _page(db, response, stmt, limit, offset)]
 
 
 async def _alert_or_404(db, alert_id) -> Alert:
@@ -491,26 +559,48 @@ async def get_alert(alert_id: uuid.UUID, request: Request, p: Principal = Depend
     if a is None:
         raise HTTPException(404, "Alert not found")
     pt = await db.get(Patient, a.patient_id) if a.patient_id else None
-    call = await db.get(Call, a.call_id)
-    assessment = await db.get(Assessment, a.assessment_id)
+    call = await db.get(Call, a.call_id) if a.call_id else None  # a callback request has no call
+    assessment = await db.get(Assessment, a.assessment_id) if a.assessment_id else None
     contact = None
     if pt:
         c = (await db.execute(select(EmergencyContact).where(EmergencyContact.patient_id == pt.id))).scalars().first()
         contact = {"name": c.name, "relationship": c.relationship, "phone": c.phone} if c else None
-    notes = (await db.execute(select(Notification).where(Notification.alert_id == a.id))).scalars().all()
+    sent = (await db.execute(select(Notification).where(Notification.alert_id == a.id))).scalars().all()
+    notes = (await db.execute(select(AlertNote, User.full_name).join(User, User.id == AlertNote.author_id)
+                              .where(AlertNote.alert_id == a.id).order_by(AlertNote.created_at))).all()
     await _audit(db, p, request, "alert.viewed", "alert", a.id)
     return {
-        **_alert_row(a, pt.full_name if pt else None),
-        "resolution_note": a.resolution_note,
+        **_alert_row(a, pt.full_name if pt else None, pt.hospital_number if pt else None,
+                     assessment.matched_rules if assessment else None),
+        "resolution_note": a.resolution_note, "request_reason": a.request_reason,
+        "notes": [_note_row(n, author) for n, author in notes],
         "patient": {"id": str(pt.id), "full_name": pt.full_name, "phone": pt.phone, "address": pt.address,
                     "landmark": pt.landmark, "hospital_number": pt.hospital_number} if pt else None,
         "emergency_contact": contact,
         "call": {"id": str(call.id), "call_type": call.call_type, "summary": call.summary, "location": call.location,
-                 "caller_phone": call.caller_phone, "location_matched": call.location_matched},
+                 "caller_phone": call.caller_phone, "location_matched": call.location_matched} if call else None,
         "assessment": {"level": assessment.level, "rules_version": assessment.rules_version,
-                       "matched_rules": assessment.matched_rules, "explanation": assessment.explanation},
-        "notifications": [{"channel": n.channel, "recipient": n.recipient, "status": n.status} for n in notes],
+                       "matched_rules": assessment.matched_rules, "explanation": assessment.explanation}
+        if assessment else None,
+        "notifications": [{"channel": n.channel, "recipient": n.recipient, "status": n.status} for n in sent],
     }
+
+
+def _note_row(n: AlertNote, author: str) -> dict:
+    return {"id": str(n.id), "text": n.text, "author": author, "at": n.created_at}
+
+
+@router.post("/alerts/{alert_id}/notes", status_code=201)
+async def add_alert_note(alert_id: uuid.UUID, body: AlertNoteIn, request: Request,
+                         p: Principal = Depends(require("alerts:act")), db: AsyncSession = Depends(get_db)):
+    """Progress so far ("called twice, no answer"). Notes cannot be edited or deleted."""
+    a = await _alert_or_404(db, alert_id)
+    note = AlertNote(hospital_id=p.hospital_id, alert_id=a.id, author_id=p.user_id, text=body.text)
+    db.add(note)
+    await db.flush()
+    await db.refresh(note, ["created_at"])
+    await _audit(db, p, request, "alert.note_added", "alert", a.id)
+    return _note_row(note, p.full_name)
 
 
 @router.post("/alerts/{alert_id}/acknowledge")
@@ -551,6 +641,90 @@ async def resolve(alert_id: uuid.UUID, body: ResolveIn, request: Request, p: Pri
     a.resolution_action, a.resolution_note = body.action, body.note
     await _audit(db, p, request, "alert.resolved", "alert", a.id, resolution=body.action)
     return _alert_row(a)
+
+
+# --- appointments ------------------------------------------------------------------------------------
+
+@router.get("/appointments")
+async def list_appointments(from_: date | None = Query(None, alias="from"), to: date | None = Query(None),
+                            status: str = Query("", pattern="^(|scheduled|attended|missed|cancelled)$"),
+                            p: Principal = Depends(require("patients:read")), db: AsyncSession = Depends(get_db)):
+    start = from_ or _today() - timedelta(days=30)
+    end = to or start + timedelta(days=120)
+    if end < start or (end - start).days > 400:
+        raise HTTPException(422, "Choose an end date after the start date, at most 400 days later")
+    return await visits.list_between(db, start, end, status)
+
+
+@router.patch("/appointments/{appointment_id}")
+async def update_appointment(appointment_id: uuid.UUID, body: AppointmentUpdateIn, request: Request,
+                             p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db)):
+    a = await db.get(Appointment, appointment_id, with_for_update=True)
+    if a is None:
+        raise HTTPException(404, "Appointment not found")
+    if a.status == "cancelled":
+        raise HTTPException(409, "This appointment was cancelled")
+    today = _today()
+    if body.status in ("attended", "missed"):
+        if a.scheduled_for > today:
+            raise HTTPException(409, "This visit is in the future. Move it to an earlier date first.")
+        a.status = body.status
+        await visits.cancel_reminder(db, a, f"visit {body.status}")
+    else:
+        new_date = body.date or a.scheduled_for
+        if body.date or body.time:
+            if new_date < today:
+                raise HTTPException(422, "Choose today or a later date")
+            if (new_date - today).days > 365:
+                raise HTTPException(422, "Choose a date within the next year")
+        moved = new_date != a.scheduled_for or a.status != "scheduled"
+        a.scheduled_for, a.status = new_date, "scheduled"
+        if body.time:
+            a.scheduled_time = time.fromisoformat(body.time)
+        if a.kind == "anc" and a.pregnancy_id:
+            a.gestational_week = preg.gestational_weeks((await db.get(Pregnancy, a.pregnancy_id)).lmp, new_date)
+        if moved:
+            await visits.move_reminder(db, a, created_by=p.user_id)
+    await _audit(db, p, request, "appointment.updated", "appointment", a.id, status=a.status,
+                 date=a.scheduled_for.isoformat())
+    await db.flush()
+    return await visits.one(db, a.id)
+
+
+# --- reports -------------------------------------------------------------------------------------------
+
+@router.get("/reports")
+async def facility_reports(days: int = Query(30, ge=1, le=366), p: Principal = Depends(require("patients:read")),
+                           db: AsyncSession = Depends(get_db)):
+    return await reports.facility_report(db, days)
+
+
+# --- facility settings -----------------------------------------------------------------------------------
+
+def _settings_row(h: Hospital) -> dict:
+    return {"name": h.name, "checkin_time": visits.hhmm(h.checkin_time), "languages": h.languages,
+            "sms_escalation": h.sms_escalation, "phone": h.phone, "address": h.address}
+
+
+@router.get("/settings")
+async def get_facility_settings(p: Principal = Depends(hospital_user), db: AsyncSession = Depends(get_db)):
+    return _settings_row(await db.get(Hospital, p.hospital_id))
+
+
+@router.patch("/settings")
+async def update_facility_settings(body: FacilitySettingsIn, request: Request,
+                                   p: Principal = Depends(require("hospital:manage")), db: AsyncSession = Depends(get_db)):
+    """A new check-in time applies to calls scheduled from now on; calls already booked keep theirs."""
+    h = await db.get(Hospital, p.hospital_id, with_for_update=True)
+    changes = body.model_dump(exclude_none=True)
+    if "checkin_time" in changes:
+        changes["checkin_time"] = time.fromisoformat(changes["checkin_time"])
+    if "languages" in changes:
+        changes["languages"] = list(dict.fromkeys(changes["languages"]))
+    for k, v in changes.items():
+        setattr(h, k, v)
+    await _audit(db, p, request, "settings.updated", "hospital", h.id, fields=sorted(changes))
+    return _settings_row(h)
 
 
 # --- facility audit trail --------------------------------------------------------------------------

@@ -105,3 +105,7 @@ def constant_time_equals(a: str, b: str) -> bool:
 
 def new_otp() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def mask_phone(phone: str | None) -> str:
+    return f"{phone[:7]}***{phone[-3:]}" if phone and len(phone) > 10 else "***"
