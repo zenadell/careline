@@ -1,0 +1,91 @@
+"""Settings from environment variables. In production, startup fails if any
+development default secret is still in use."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# Development-only values. Never valid in production (checked below).
+_DEV_DATA_KEY = "v1:ZGV2LW9ubHktZGF0YS1rZXktZG8tbm90LXVzZS0zMmI="
+_DEV_INDEX_KEY = "ZGV2LW9ubHktYmxpbmQtaW5kZXgta2V5LTMyYnl0ZXM="
+_DEV_VOICE_TOKEN = "dev-voice-service-token-change-me"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", env_prefix="CARELINE_", extra="ignore")
+
+    env: str = "dev"  # dev | test | prod
+
+    # The app runs as a restricted role that cannot bypass row-level security.
+    database_url: str = "postgresql+asyncpg://careline_app:dev_app_pw@localhost:5433/careline"
+    # Owner role: migrations only.
+    migration_database_url: str = "postgresql+asyncpg://careline_owner:dev_owner_pw@localhost:5433/careline"
+
+    # Field encryption keys, "id:base64key" comma-separated. The first one encrypts; all decrypt (rotation).
+    data_keys: str = _DEV_DATA_KEY
+    # HMAC key for blind indexes (lookup of encrypted phone numbers).
+    blind_index_key: str = _DEV_INDEX_KEY
+
+    # Service token the voice agent uses for /api/voice/*.
+    voice_service_token: str = _DEV_VOICE_TOKEN
+
+    session_idle_minutes: int = 30
+    session_absolute_hours: int = 12
+    mother_session_hours: int = 24
+    cookie_secure: bool = True
+    cors_origins: list[str] = Field(default_factory=list)
+
+    login_max_failures: int = 5
+    login_lockout_minutes: int = 15
+    otp_ttl_minutes: int = 10
+
+    # Telephony: "simulated" (no phone) or "livekit" (dispatches the voice agent).
+    telephony: str = "simulated"
+    livekit_url: str = ""
+    livekit_api_key: str = ""
+    livekit_api_secret: str = ""
+    voice_agent_name: str = "careline"
+
+    # Where emergency calls from unregistered numbers are routed (hospital slug).
+    inbound_default_hospital: str = ""
+
+    scheduler_enabled: bool = True
+    scheduler_interval_seconds: int = 10
+
+    # Developer test console at /console (never in production).
+    test_console: bool = True
+
+    @property
+    def is_prod(self) -> bool:
+        return self.env == "prod"
+
+    @model_validator(mode="after")
+    def _no_dev_secrets_in_prod(self) -> "Settings":
+        if self.env == "prod":
+            bad = []
+            if self.data_keys == _DEV_DATA_KEY:
+                bad.append("CARELINE_DATA_KEYS")
+            if self.blind_index_key == _DEV_INDEX_KEY:
+                bad.append("CARELINE_BLIND_INDEX_KEY")
+            if self.voice_service_token == _DEV_VOICE_TOKEN or len(self.voice_service_token) < 32:
+                bad.append("CARELINE_VOICE_SERVICE_TOKEN")
+            if "dev_app_pw" in self.database_url:
+                bad.append("CARELINE_DATABASE_URL")
+            if not self.cookie_secure:
+                bad.append("CARELINE_COOKIE_SECURE must be true")
+            if self.test_console:
+                bad.append("CARELINE_TEST_CONSOLE must be false")
+            if bad:
+                raise ValueError("Refusing to start in production with unsafe settings: " + ", ".join(bad))
+        return self
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,583 @@
+{
+  "symptom_codes": {
+    "severe_headache": "strong headache that does not go away",
+    "blurred_vision": "blurry or dim eyes, seeing spots or flashes",
+    "swelling_face_hands": "swelling of the face or hands",
+    "swelling_legs_feet": "swelling of the legs or feet",
+    "vaginal_bleeding": "any bleeding from the vagina during pregnancy",
+    "convulsions": "fits, shaking, jerking, losing consciousness",
+    "fainting": "fainting or collapsing",
+    "fever": "body hot, fever, chills",
+    "severe_abdominal_pain": "strong belly pain",
+    "difficulty_breathing": "hard to breathe, short of breath",
+    "reduced_fetal_movement": "baby is moving less than usual",
+    "no_fetal_movement": "baby has stopped moving",
+    "water_broke": "water broke or fluid leaking",
+    "labour_pains": "regular painful contractions",
+    "foul_smelling_discharge": "smelly discharge from the vagina",
+    "heavy_bleeding_after_birth": "heavy bleeding after delivery, soaking pads",
+    "painful_urination": "pain or burning when passing urine",
+    "vomiting_persistent": "vomiting that does not stop, cannot keep food down",
+    "baby_not_feeding": "newborn not feeding or sucking well",
+    "baby_fever": "newborn body hot or very cold",
+    "baby_breathing_problem": "newborn breathing fast or with difficulty",
+    "baby_convulsions": "newborn having fits",
+    "baby_yellow_skin": "newborn skin or eyes yellow",
+    "feeling_very_sad": "feeling very sad, hopeless or thinking of self-harm",
+    "missed_medicine": "has not been taking prescribed medicine or supplements",
+    "other": "any other complaint (describe it in patient_words)"
+  },
+  "SymptomReport": {
+    "description": "One symptom the AI heard. Produced by the AI, scored by code.",
+    "properties": {
+      "code": {
+        "description": "Symptom code from the fixed list",
+        "enum": [
+          "severe_headache",
+          "blurred_vision",
+          "swelling_face_hands",
+          "swelling_legs_feet",
+          "vaginal_bleeding",
+          "convulsions",
+          "fainting",
+          "fever",
+          "severe_abdominal_pain",
+          "difficulty_breathing",
+          "reduced_fetal_movement",
+          "no_fetal_movement",
+          "water_broke",
+          "labour_pains",
+          "foul_smelling_discharge",
+          "heavy_bleeding_after_birth",
+          "painful_urination",
+          "vomiting_persistent",
+          "baby_not_feeding",
+          "baby_fever",
+          "baby_breathing_problem",
+          "baby_convulsions",
+          "baby_yellow_skin",
+          "feeling_very_sad",
+          "missed_medicine",
+          "other"
+        ],
+        "title": "Code",
+        "type": "string"
+      },
+      "present": {
+        "description": "true if the patient has it, false if they clearly said they do not",
+        "title": "Present",
+        "type": "boolean"
+      },
+      "confidence": {
+        "description": "How sure you are about what the patient meant, 0 to 1",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Confidence",
+        "type": "number"
+      },
+      "patient_words": {
+        "default": "",
+        "description": "The patient's own words, short quote",
+        "title": "Patient Words",
+        "type": "string"
+      }
+    },
+    "required": [
+      "code",
+      "present",
+      "confidence"
+    ],
+    "title": "SymptomReport",
+    "type": "object"
+  },
+  "TriageResult": {
+    "$defs": {
+      "TriageLevel": {
+        "enum": [
+          "green",
+          "amber",
+          "red"
+        ],
+        "title": "TriageLevel",
+        "type": "string"
+      }
+    },
+    "description": "What the rule engine decided. The AI must follow `say_to_patient`.",
+    "properties": {
+      "level": {
+        "$ref": "#/$defs/TriageLevel"
+      },
+      "matched_rules": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Matched Rules",
+        "type": "array"
+      },
+      "clarify": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Clarify",
+        "type": "array"
+      },
+      "alerts_sent": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Alerts Sent",
+        "type": "array"
+      },
+      "advice": {
+        "default": "",
+        "title": "Advice",
+        "type": "string"
+      }
+    },
+    "required": [
+      "level"
+    ],
+    "title": "TriageResult",
+    "type": "object"
+  },
+  "Patient": {
+    "$defs": {
+      "Clinic": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "address": {
+            "default": "",
+            "title": "Address",
+            "type": "string"
+          },
+          "phone": {
+            "default": "",
+            "title": "Phone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "Clinic",
+        "type": "object"
+      },
+      "Contact": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "title": "Phone",
+            "type": "string"
+          },
+          "relationship": {
+            "default": "",
+            "title": "Relationship",
+            "type": "string"
+          },
+          "language": {
+            "$ref": "#/$defs/Language",
+            "default": "pcm"
+          }
+        },
+        "required": [
+          "name",
+          "phone"
+        ],
+        "title": "Contact",
+        "type": "object"
+      },
+      "Language": {
+        "enum": [
+          "pcm",
+          "en",
+          "yo",
+          "ha",
+          "ig"
+        ],
+        "title": "Language",
+        "type": "string"
+      },
+      "Programme": {
+        "enum": [
+          "antenatal",
+          "postnatal"
+        ],
+        "title": "Programme",
+        "type": "string"
+      }
+    },
+    "properties": {
+      "id": {
+        "title": "Id",
+        "type": "string"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "phone": {
+        "title": "Phone",
+        "type": "string"
+      },
+      "language": {
+        "$ref": "#/$defs/Language",
+        "default": "pcm"
+      },
+      "programme": {
+        "$ref": "#/$defs/Programme",
+        "default": "antenatal"
+      },
+      "address": {
+        "default": "",
+        "title": "Address",
+        "type": "string"
+      },
+      "landmark": {
+        "default": "",
+        "title": "Landmark",
+        "type": "string"
+      },
+      "last_period": {
+        "anyOf": [
+          {
+            "format": "date",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Last Period"
+      },
+      "due_date": {
+        "anyOf": [
+          {
+            "format": "date",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Due Date"
+      },
+      "delivery_date": {
+        "anyOf": [
+          {
+            "format": "date",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Delivery Date"
+      },
+      "next_visit": {
+        "anyOf": [
+          {
+            "format": "date",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Next Visit"
+      },
+      "clinic": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Clinic"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "emergency_contact": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Contact"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "phone"
+    ],
+    "title": "Patient",
+    "type": "object"
+  },
+  "CallReport": {
+    "$defs": {
+      "CallType": {
+        "enum": [
+          "checkin",
+          "family_alert",
+          "emergency"
+        ],
+        "title": "CallType",
+        "type": "string"
+      },
+      "Language": {
+        "enum": [
+          "pcm",
+          "en",
+          "yo",
+          "ha",
+          "ig"
+        ],
+        "title": "Language",
+        "type": "string"
+      },
+      "LocationReport": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "matched_registered_address": {
+            "default": false,
+            "title": "Matched Registered Address",
+            "type": "boolean"
+          },
+          "match_score": {
+            "default": 0.0,
+            "title": "Match Score",
+            "type": "number"
+          },
+          "gps_link_sent": {
+            "default": false,
+            "title": "Gps Link Sent",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "description"
+        ],
+        "title": "LocationReport",
+        "type": "object"
+      },
+      "SymptomReport": {
+        "description": "One symptom the AI heard. Produced by the AI, scored by code.",
+        "properties": {
+          "code": {
+            "description": "Symptom code from the fixed list",
+            "enum": [
+              "severe_headache",
+              "blurred_vision",
+              "swelling_face_hands",
+              "swelling_legs_feet",
+              "vaginal_bleeding",
+              "convulsions",
+              "fainting",
+              "fever",
+              "severe_abdominal_pain",
+              "difficulty_breathing",
+              "reduced_fetal_movement",
+              "no_fetal_movement",
+              "water_broke",
+              "labour_pains",
+              "foul_smelling_discharge",
+              "heavy_bleeding_after_birth",
+              "painful_urination",
+              "vomiting_persistent",
+              "baby_not_feeding",
+              "baby_fever",
+              "baby_breathing_problem",
+              "baby_convulsions",
+              "baby_yellow_skin",
+              "feeling_very_sad",
+              "missed_medicine",
+              "other"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "present": {
+            "description": "true if the patient has it, false if they clearly said they do not",
+            "title": "Present",
+            "type": "boolean"
+          },
+          "confidence": {
+            "description": "How sure you are about what the patient meant, 0 to 1",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "patient_words": {
+            "default": "",
+            "description": "The patient's own words, short quote",
+            "title": "Patient Words",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "present",
+          "confidence"
+        ],
+        "title": "SymptomReport",
+        "type": "object"
+      },
+      "TriageLevel": {
+        "enum": [
+          "green",
+          "amber",
+          "red"
+        ],
+        "title": "TriageLevel",
+        "type": "string"
+      },
+      "TriageResult": {
+        "description": "What the rule engine decided. The AI must follow `say_to_patient`.",
+        "properties": {
+          "level": {
+            "$ref": "#/$defs/TriageLevel"
+          },
+          "matched_rules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Matched Rules",
+            "type": "array"
+          },
+          "clarify": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Clarify",
+            "type": "array"
+          },
+          "alerts_sent": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Alerts Sent",
+            "type": "array"
+          },
+          "advice": {
+            "default": "",
+            "title": "Advice",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level"
+        ],
+        "title": "TriageResult",
+        "type": "object"
+      }
+    },
+    "description": "Everything the dashboard needs after a call ends.",
+    "properties": {
+      "call_id": {
+        "title": "Call Id",
+        "type": "string"
+      },
+      "call_type": {
+        "$ref": "#/$defs/CallType"
+      },
+      "patient_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Patient Id"
+      },
+      "caller_phone": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Caller Phone"
+      },
+      "language": {
+        "$ref": "#/$defs/Language",
+        "default": "pcm"
+      },
+      "symptoms": {
+        "items": {
+          "$ref": "#/$defs/SymptomReport"
+        },
+        "title": "Symptoms",
+        "type": "array"
+      },
+      "triage": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TriageResult"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "location": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/LocationReport"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "summary": {
+        "default": "",
+        "title": "Summary",
+        "type": "string"
+      },
+      "transcript": {
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "title": "Transcript",
+        "type": "array"
+      },
+      "outcome": {
+        "default": "",
+        "title": "Outcome",
+        "type": "string"
+      }
+    },
+    "required": [
+      "call_id",
+      "call_type"
+    ],
+    "title": "CallReport",
+    "type": "object"
+  }
+}

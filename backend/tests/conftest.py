@@ -1,0 +1,156 @@
+"""Tests run against a real PostgreSQL database (careline_test), rebuilt from the
+migrations at the start of the run, so row-level security is really exercised."""
+
+import os
+
+os.environ.update({
+    "CARELINE_ENV": "test",
+    "CARELINE_DATABASE_URL": "postgresql+asyncpg://careline_app:dev_app_pw@localhost:5433/careline_test",
+    "CARELINE_MIGRATION_DATABASE_URL": "postgresql+asyncpg://careline_owner:dev_owner_pw@localhost:5433/careline_test",
+    "CARELINE_SCHEDULER_ENABLED": "false",
+    "CARELINE_INBOUND_DEFAULT_HOSPITAL": "abakpa-phc",
+})
+
+import asyncpg  # noqa: E402
+import httpx  # noqa: E402
+import pyotp  # noqa: E402
+import pytest  # noqa: E402
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+
+from app.cli import DEMO_PASSWORD, seed_demo  # noqa: E402
+from app.config import ROOT  # noqa: E402
+from app.security import limiter  # noqa: E402
+
+OWNER_DSN = "postgresql://careline_owner:dev_owner_pw@localhost:5433/careline_test"
+APP_DSN = "postgresql://careline_app:dev_app_pw@localhost:5433/careline_test"
+VOICE_TOKEN = "dev-voice-service-token-change-me"
+
+
+@pytest.fixture(scope="session", autouse=True)
+async def database():
+    conn = await asyncpg.connect(OWNER_DSN)
+    await conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT USAGE ON SCHEMA public TO careline_app;")
+    await conn.close()
+    cfg = Config(str(ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(ROOT / "migrations"))
+    import asyncio
+    await asyncio.to_thread(command.upgrade, cfg, "head")
+    await seed_demo()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    limiter.reset()
+
+
+@pytest.fixture(scope="session")
+def app():
+    from app.main import create_app
+    return create_app()
+
+
+class Client:
+    """An HTTPS test client that remembers its session and sends the CSRF header."""
+
+    def __init__(self, app):
+        self.http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://careline.test")
+
+    def _headers(self):
+        csrf = self.http.cookies.get("careline_csrf")
+        return {"x-csrf-token": csrf} if csrf else {}
+
+    async def get(self, url, **kw):
+        return await self.http.get(url, **kw)
+
+    async def post(self, url, json=None, csrf=True, **kw):
+        return await self.http.post(url, json=json, headers=self._headers() if csrf else {}, **kw)
+
+    async def patch(self, url, json=None, **kw):
+        return await self.http.patch(url, json=json, headers=self._headers(), **kw)
+
+    async def login(self, email, portal="hospital", password=DEMO_PASSWORD):
+        r = await self.post("/api/v1/auth/login", {"email": email, "password": password, "portal": portal}, csrf=False)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+
+@pytest.fixture
+def client(app):
+    def make():
+        return Client(app)
+    return make
+
+
+@pytest.fixture
+async def nurse(client):
+    c = client()
+    await c.login("nurse.abakpa@demo.careline.ng")
+    return c
+
+
+@pytest.fixture
+async def other_nurse(client):
+    c = client()
+    await c.login("nurse.bodija@demo.careline.ng")
+    return c
+
+
+_admin_secret = {}
+
+
+@pytest.fixture
+async def admin(client):
+    c = client()
+    out = await c.login("admin@demo.careline.ng", portal="admin")
+    if out["mfa_setup_required"]:
+        secret = (await c.post("/api/v1/auth/mfa/setup")).json()["secret"]
+        r = await c.post("/api/v1/auth/mfa/enable", {"code": pyotp.TOTP(secret).now()})
+        assert r.status_code == 200, r.text
+        _admin_secret["s"] = secret
+    else:
+        r = await c.post("/api/v1/auth/mfa/verify", {"code": pyotp.TOTP(_admin_secret["s"]).now()})
+        assert r.status_code == 200, r.text
+    return c
+
+
+@pytest.fixture
+def voice(app):
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://careline.test",
+                             headers={"Authorization": f"Bearer {VOICE_TOKEN}"})
+
+
+@pytest.fixture
+async def app_db():
+    """A raw connection as the restricted app role, for database-level checks."""
+    conn = await asyncpg.connect(APP_DSN)
+    yield conn
+    await conn.close()
+
+
+@pytest.fixture
+async def owner_db():
+    conn = await asyncpg.connect(OWNER_DSN)
+    yield conn
+    await conn.close()
+
+
+async def find_patient(c: Client, name: str) -> str:
+    rows = (await c.get("/api/v1/hospital/patients", params={"q": name})).json()
+    return rows[0]["id"]
+
+
+def new_patient_body(number="ABK/T-%s", phone="+2348011112222", calls=True, **over):
+    import uuid
+    from datetime import date, timedelta
+    body = {
+        "hospital_number": number % uuid.uuid4().hex[:6] if "%s" in number else number,
+        "full_name": "Test Mother", "phone": phone, "language": "pcm",
+        "address": "5 Test Street, Abakpa", "landmark": "near the Abakpa water tank",
+        "lmp": (date.today() - timedelta(weeks=24)).isoformat(),
+        "emergency_contact": {"name": "Test Husband", "relationship": "husband", "phone": "+2348011113333"},
+        "consent": {"data_processing": True, "automated_calls": calls, "sms": True},
+    }
+    body.update(over)
+    return body

@@ -1,0 +1,23 @@
+# Secrets: never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local data and output
+.pgdata/
+runs/
+*.log
+.DS_Store
+
+# Python
+__pycache__/
+*.py[oc]
+.venv/
+.pytest_cache/
+
+# Node / Next.js (frontend)
+node_modules/
+.next/
+out/

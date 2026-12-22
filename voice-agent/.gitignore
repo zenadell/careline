@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[oc]
+*.egg-info
+build/
+dist/
+wheels/
+.pytest_cache/
+.venv/
+
+# Secrets and call output
+.env
+runs/

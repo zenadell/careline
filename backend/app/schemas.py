@@ -1,0 +1,260 @@
+"""API request/response models. Strict: unknown fields are rejected, lengths bounded."""
+
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from .crypto import normalize_phone
+from .rules.engine import SYMPTOM_CODES
+
+Language = Literal["pcm", "en", "yo", "ha", "ig"]
+HospitalRole = Literal["hospital_admin", "clinician", "nurse", "viewer"]
+ResolutionAction = Literal[
+    "advised_clinic_visit", "referred_to_hospital", "ambulance_dispatched", "home_visit",
+    "patient_reached_stable", "unable_to_reach", "false_alarm", "other",
+]
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+def _phone(v: str) -> str:
+    try:
+        return normalize_phone(v)
+    except ValueError:
+        raise ValueError("enter a valid Nigerian phone number") from None
+
+
+def check_password_strength(pw: str) -> str:
+    if len(pw) < 12:
+        raise ValueError("password must be at least 12 characters")
+    classes = sum(bool(re.search(p, pw)) for p in (r"[a-z]", r"[A-Z]", r"\d", r"[^A-Za-z0-9]"))
+    if classes < 3:
+        raise ValueError("password needs at least 3 of: lowercase, uppercase, number, symbol")
+    return pw
+
+
+# --- auth -------------------------------------------------------------------------
+
+class LoginIn(Strict):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=256)
+    portal: Literal["hospital", "admin"]
+    hospital_id: uuid.UUID | None = None
+
+
+class CodeIn(Strict):
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+class PasswordChangeIn(Strict):
+    current_password: str = Field(max_length=256)
+    new_password: str = Field(max_length=256)
+
+
+    @field_validator("new_password")
+    @classmethod
+    def _check_new_password(cls, v: str) -> str:
+        return check_password_strength(v)
+
+
+class HospitalRegisterIn(Strict):
+    name: str = Field(min_length=3, max_length=200)
+    facility_type: Literal["primary_health_centre", "general_hospital", "teaching_hospital",
+                           "private_hospital", "maternity_home", "other"] = "primary_health_centre"
+    address: str = Field(min_length=3, max_length=300)
+    state: str = Field(min_length=2, max_length=60)
+    lga: str = Field(default="", max_length=80)
+    phone: str = Field(max_length=30)
+    email: EmailStr
+    admin_full_name: str = Field(min_length=2, max_length=200)
+    admin_email: EmailStr
+    admin_password: str = Field(max_length=256)
+
+
+    @field_validator("phone")
+    @classmethod
+    def _check_phone(cls, v: str) -> str:
+        return _phone(v)
+
+    @field_validator("admin_password")
+    @classmethod
+    def _check_admin_password(cls, v: str) -> str:
+        return check_password_strength(v)
+
+
+class StaffIn(Strict):
+    email: EmailStr
+    full_name: str = Field(min_length=2, max_length=200)
+    role: HospitalRole
+
+
+class StaffUpdateIn(Strict):
+    role: HospitalRole | None = None
+    is_active: bool | None = None
+
+
+# --- patients ---------------------------------------------------------------------
+
+class EmergencyContactIn(Strict):
+    name: str = Field(min_length=2, max_length=200)
+    relationship: str = Field(default="", max_length=40)
+    phone: str = Field(max_length=30)
+    language: Language = "pcm"
+
+
+    @field_validator("phone")
+    @classmethod
+    def _check_phone(cls, v: str) -> str:
+        return _phone(v)
+
+
+class ConsentIn(Strict):
+    data_processing: bool
+    automated_calls: bool
+    sms: bool = False
+    call_recording: bool = False
+    method: Literal["verbal", "written"] = "verbal"
+
+
+class PatientRegisterIn(Strict):
+    hospital_number: str = Field(min_length=1, max_length=50, pattern=r"^[A-Za-z0-9/\-_. ]+$")
+    full_name: str = Field(min_length=2, max_length=200)
+    phone: str = Field(max_length=30)
+    date_of_birth: date | None = None
+    language: Language = "pcm"
+    address: str = Field(default="", max_length=300)
+    landmark: str = Field(default="", max_length=300)
+    lmp: date
+    gravida: int | None = Field(default=None, ge=0, le=30)
+    parity: int | None = Field(default=None, ge=0, le=30)
+    emergency_contact: EmergencyContactIn | None = None
+    consent: ConsentIn
+    auto_schedule_checkins: bool = True
+
+
+    @field_validator("phone")
+    @classmethod
+    def _check_phone(cls, v: str) -> str:
+        return _phone(v)
+
+    @field_validator("consent")
+    @classmethod
+    def _needs_processing_consent(cls, v: ConsentIn) -> ConsentIn:
+        if not v.data_processing:
+            raise ValueError("the patient must consent to data processing to be registered")
+        return v
+
+
+class PatientUpdateIn(Strict):
+    full_name: str | None = Field(default=None, min_length=2, max_length=200)
+    phone: str | None = Field(default=None, max_length=30)
+    language: Language | None = None
+    address: str | None = Field(default=None, max_length=300)
+    landmark: str | None = Field(default=None, max_length=300)
+    status: Literal["active", "inactive"] | None = None
+
+    @field_validator("phone")
+    @classmethod
+    def _p(cls, v):
+        return None if v is None else _phone(v)
+
+
+class ConsentChangeIn(Strict):
+    consent_type: Literal["automated_calls", "sms", "call_recording", "data_processing"]
+    granted: bool
+    method: Literal["verbal", "written"] = "verbal"
+
+
+class DeliveryIn(Strict):
+    delivery_date: date
+
+
+class FollowUpIn(Strict):
+    scheduled_at: datetime
+    reason: str = Field(default="", max_length=300)
+
+
+# --- alerts -------------------------------------------------------------------------
+
+class AssignIn(Strict):
+    user_id: uuid.UUID
+
+
+class ResolveIn(Strict):
+    action: ResolutionAction
+    note: str = Field(min_length=5, max_length=2000)
+
+
+# --- mother -------------------------------------------------------------------------
+
+class OtpRequestIn(Strict):
+    phone: str = Field(max_length=30)
+
+    @field_validator("phone")
+    @classmethod
+    def _check_phone(cls, v: str) -> str:
+        return _phone(v)
+
+
+class OtpVerifyIn(OtpRequestIn):
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+# --- voice service (matches voice-agent/contracts) -------------------------------------
+
+class SymptomIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    code: str
+    present: bool
+    confidence: float = Field(ge=0, le=1)
+    patient_words: str = Field(default="", max_length=500)
+
+    @field_validator("code")
+    @classmethod
+    def _known(cls, v: str) -> str:
+        if v not in SYMPTOM_CODES:
+            raise ValueError(f"unknown symptom code {v}")
+        return v
+
+
+class VoiceSymptomsIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    symptoms: list[SymptomIn] = Field(max_length=40)
+
+
+class VoiceLocationIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    description: str = Field(max_length=500)
+    matched_registered_address: bool = False
+    match_score: float = 0.0
+
+
+class VoiceCompleteIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    summary: str = Field(default="", max_length=4000)
+    transcript: list[dict] = Field(default_factory=list, max_length=500)
+    outcome: str = Field(default="completed", max_length=30)
+
+
+class VoiceStatusIn(Strict):
+    status: Literal["ringing", "in_progress", "no_answer", "failed"]
+    detail: str = Field(default="", max_length=200)
+
+
+class VoiceInboundIn(Strict):
+    caller_phone: str = Field(max_length=40)
+
+
+class SimulateCallIn(Strict):
+    """Developer test console only: play the patient's side of a call."""
+    symptoms: list[SymptomIn] = Field(default_factory=list, max_length=40)
+    location: str = Field(default="", max_length=500)
+    summary: str = Field(default="", max_length=4000)
+    outcome: Literal["completed", "no_answer", "failed"] = "completed"

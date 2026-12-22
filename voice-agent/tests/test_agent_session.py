@@ -1,0 +1,86 @@
+"""Runs the real CareLineAgent inside a LiveKit AgentSession, with a scripted
+model standing in for Gemini. Proves the tool wiring (argument parsing into
+SymptomReport, the red hook, summary, end_call) works without any API key."""
+
+import json
+from pathlib import Path
+
+from livekit.agents import DEFAULT_API_CONNECT_OPTIONS, AgentSession, llm
+
+from careline_voice.agent import CareLineAgent
+from careline_voice.backend import LocalBackend
+from careline_voice.controller import CallController
+from careline_voice.prompts import checkin_instructions
+from careline_voice.schema import CallType
+
+DATA = Path(__file__).resolve().parents[1] / "data" / "demo_patients.json"
+
+
+class _Stream(llm.LLMStream):
+    def __init__(self, owner, step, **kw):
+        super().__init__(owner, **kw)
+        self._step = step
+
+    async def _run(self) -> None:
+        text, calls = self._step
+        delta = llm.ChoiceDelta(
+            role="assistant",
+            content=text,
+            tool_calls=[
+                llm.FunctionToolCall(name=n, arguments=json.dumps(a), call_id=f"c{i}_{n}")
+                for i, (n, a) in enumerate(calls)
+            ],
+        )
+        self._event_ch.send_nowait(llm.ChatChunk(id="x", delta=delta))
+
+
+class ScriptedLLM(llm.LLM):
+    """Replies with the next scripted (text, [tool calls]) each time it is asked."""
+
+    def __init__(self, steps):
+        super().__init__()
+        self.steps = list(steps)
+        self.seen_tool_results: list[str] = []
+
+    def chat(self, *, chat_ctx, tools=None, conn_options=DEFAULT_API_CONNECT_OPTIONS, **_):
+        for item in chat_ctx.items:
+            if item.type == "function_call_output":
+                self.seen_tool_results.append(item.output)
+        step = self.steps.pop(0) if self.steps else ("", [])
+        return _Stream(self, step, chat_ctx=chat_ctx, tools=tools or [], conn_options=conn_options)
+
+
+async def test_red_checkin_through_livekit_session(tmp_path):
+    backend = LocalBackend(DATA, tmp_path)
+    patient = backend.patients["p_amaka"]
+    controller = CallController(backend, CallType.CHECKIN, patient, call_id="call_lk1")
+    red_calls = []
+
+    async def on_red(c):
+        red_calls.append(c.call_id)
+
+    agent = CareLineAgent(controller, checkin_instructions(patient), on_red=on_red, phone_call=False)
+    model = ScriptedLLM([
+        ("Good afternoon o! Na CareLine. Na Amaka I dey talk to?", []),
+        ("", [("record_symptoms", {"symptoms": [
+            {"code": "severe_headache", "present": True, "confidence": 0.9, "patient_words": "head dey pain me"},
+            {"code": "blurred_vision", "present": True, "confidence": 0.85, "patient_words": "eye dey blur"},
+        ]})]),
+        ("Abeg go Abakpa PHC now now. Chinedu dey get alert.", [("save_call_summary", {
+            "summary": "Amaka reports severe headache and blurred vision. RED."})]),
+        ("", [("end_call", {})]),
+        ("Ok, bye.", []),
+    ])
+
+    async with AgentSession(llm=model) as session:
+        await session.start(agent, capture_run=True)
+        result = await session.run(user_input="Yes na me. My head dey pain me well well and my eye dey blur.")
+        result.expect.contains_function_call(name="record_symptoms")
+
+    assert controller.triage and controller.triage.level.value == "red"
+    assert [s.code for s in controller.symptoms.values()] == ["severe_headache", "blurred_vision"]
+    assert red_calls == ["call_lk1"]                      # family-call hook fired once
+    assert controller.summary.startswith("Amaka reports")
+    assert agent.ended
+    assert any('"level": "red"' in r or "'level': 'red'" in r for r in model.seen_tool_results)
+    assert backend.alerts[0]["patient_id"] == "p_amaka"
