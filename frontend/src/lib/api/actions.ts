@@ -1,0 +1,65 @@
+/**
+ * CareLine API — actions (browser side): sign-in, forms and buttons.
+ * Every request goes through the /api proxy with the CSRF header (client-http.ts).
+ */
+import type { FollowUp, NewFollowUpInput, NewPatientInput } from "../types";
+import type { BAlertRow, BCallDetail, BFollowUp, BLoginResult, BRole } from "./backend";
+import { call } from "./client-http";
+import { ApiError } from "./errors";
+import { mapFollowUp } from "./map";
+
+/* ---------- Staff sign-in ---------- */
+
+export const login = (email: string, password: string) => call<BLoginResult>("POST", "/auth/login", { email, password, portal: "hospital" });
+export const verifyMfa = (code: string) => call<{ ok: true }>("POST", "/auth/mfa/verify", { code });
+export const changePassword = (current_password: string, new_password: string) => call<{ ok: true }>("POST", "/auth/password", { current_password, new_password });
+export const logout = () => call<{ ok: true }>("POST", "/auth/logout");
+
+/* ---------- Mother sign-in (one-time code) ---------- */
+
+export const requestOtp = (phone: string) => call<{ message: string; dev_code?: string }>("POST", "/mother/otp/request", { phone });
+export const verifyOtp = (phone: string, code: string) => call<{ ok: true }>("POST", "/mother/otp/verify", { phone, code });
+
+/* ---------- Patients ---------- */
+
+export const registerPatient = (input: NewPatientInput) =>
+  call<{ id: string; edd: string; gestational_weeks: number; follow_ups_scheduled: number }>("POST", "/hospital/patients", input);
+
+/* ---------- Follow-ups ---------- */
+
+export async function scheduleFollowUp(input: NewFollowUpInput): Promise<FollowUp> {
+  // The form asks for West Africa Time (UTC+1, no daylight saving).
+  const f = await call<BFollowUp>("POST", `/hospital/patients/${input.patientId}/follow-ups`, {
+    scheduled_at: `${input.date}T${input.time}:00+01:00`,
+    reason: input.reason,
+  });
+  return mapFollowUp(f);
+}
+
+export const cancelFollowUp = (id: string) => call<{ ok: true }>("POST", `/hospital/follow-ups/${id}/cancel`);
+export const callNow = (patientId: string) => call<BFollowUp>("POST", `/hospital/patients/${patientId}/call-now`);
+
+/* ---------- Alerts ---------- */
+
+export const acknowledgeAlert = (id: string) => call<BAlertRow>("POST", `/hospital/alerts/${id}/acknowledge`);
+export const assignAlert = (id: string, userId: string) => call<BAlertRow>("POST", `/hospital/alerts/${id}/assign`, { user_id: userId });
+export const resolveAlert = (id: string, action: string, note: string) => call<BAlertRow>("POST", `/hospital/alerts/${id}/resolve`, { action, note });
+
+/* ---------- Calls ---------- */
+
+export const getCallDetail = (id: string) => call<BCallDetail>("GET", `/hospital/calls/${id}`);
+
+/* ---------- Staff ---------- */
+
+export const inviteStaff = (input: { full_name: string; email: string; role: BRole }) =>
+  call<{ user_id: string; temporary_password: string | null; note: string }>("POST", "/hospital/staff", input);
+export const updateStaff = (userId: string, input: { role?: BRole; is_active?: boolean }) => call<{ ok: true }>("PATCH", `/hospital/staff/${userId}`, input);
+
+/* ---------- Not in the backend yet (listed in BACKEND_NEEDS.md) ---------- */
+
+const notYet = (what: string) => Promise.reject(new ApiError(501, `${what} is not available yet.`));
+
+export const saveFacilitySettings = () => notYet("Saving facility settings");
+export const rescheduleAppointment = () => notYet("Rescheduling appointments");
+export const saveMotherProfile = () => notYet("Updating your details online");
+export const requestNurseCallback = () => notYet("Requesting a callback online");
