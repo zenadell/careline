@@ -63,7 +63,7 @@ export function SettingsView({
         <div className="lg:col-span-7 flex flex-col gap-gutter-md">
           <article id="team" className={`${card} overflow-hidden`}>
             <header className="px-gutter-lg py-gutter-md border-b border-outline-variant flex items-center justify-between gap-2">
-              <h2 className="font-headline text-headline-md text-on-surface">Healthcare Worker Accounts</h2>
+              <h2 className="font-headline text-[17px] leading-6 text-on-surface">Healthcare Worker Accounts</h2>
               <span className="font-label text-label-sm text-text-secondary">{staff.length} people</span>
             </header>
             <div className="overflow-x-auto">
@@ -132,7 +132,7 @@ export function SettingsView({
           </article>
 
           <article className={`${card} p-5 flex flex-col gap-3`}>
-            <h2 className="font-headline text-headline-sm text-on-surface">Security &amp; Audit Information</h2>
+            <h2 className="font-headline text-[17px] leading-6 text-on-surface">Security &amp; Audit Information</h2>
             <p className="text-body-sm text-text-secondary">
               Patient phone numbers, addresses, call summaries and transcripts are encrypted at rest. Every view and change of patient data is written to the facility audit log.
             </p>
@@ -141,7 +141,7 @@ export function SettingsView({
 
         <div className="lg:col-span-5 flex flex-col gap-gutter-md">
           <article id="facility" className={`${card} p-5 flex flex-col gap-gutter-md`}>
-            <h2 className="font-headline text-headline-sm text-on-surface border-b border-outline-variant pb-2">Facility Profile &amp; Voice Config</h2>
+            <h2 className="font-headline text-[17px] leading-6 text-on-surface border-b border-outline-variant pb-2">Facility Profile &amp; Voice Config</h2>
             <dl className="flex flex-col gap-gutter-sm">
               {[
                 ["Facility name", settings.facilityName],
@@ -190,18 +190,31 @@ export function SettingsView({
                   <input name="checkin" type="time" min="07:00" max="20:00" required defaultValue={settings.checkinTime} className={field} />
                   <span className="text-body-sm text-text-secondary">Applies to calls scheduled from now on.</span>
                 </label>
-                <fieldset className="flex flex-col gap-1.5">
+                <fieldset className="flex flex-col gap-2">
                   <legend className="font-label text-label-md text-on-surface mb-1">Supported voice languages</legend>
-                  {LANGUAGES.map((l) => (
-                    <label key={l.code} className="flex items-center gap-2 text-body-md text-on-surface">
-                      <input type="checkbox" name="languages" value={l.code} defaultChecked={settings.languages.includes(l.code)} className="rounded text-primary" />
-                      {l.label}
-                    </label>
-                  ))}
+                  <div className="flex flex-wrap gap-2">
+                    {LANGUAGES.map((l) => (
+                      <label
+                        key={l.code}
+                        className="cursor-pointer select-none inline-flex items-center gap-1.5 rounded-full border border-outline-variant bg-surface-card px-3.5 py-1.5 font-label text-label-md text-on-surface transition-all hover:bg-soft-blush has-[:checked]:bg-primary has-[:checked]:border-primary has-[:checked]:text-on-primary has-[:checked]:shadow-[0_8px_18px_-10px_var(--color-glow)] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-primary"
+                      >
+                        <input type="checkbox" name="languages" value={l.code} defaultChecked={settings.languages.includes(l.code)} className="sr-only peer" />
+                        <span aria-hidden="true" className="material-symbols-outlined text-[16px] hidden peer-checked:inline">check</span>
+                        {l.label}
+                      </label>
+                    ))}
+                  </div>
                 </fieldset>
-                <label className="flex items-center gap-2 text-body-md text-on-surface">
-                  <input type="checkbox" name="sms" defaultChecked={settings.smsEscalation} className="rounded text-primary" />
-                  SMS escalation for urgent alerts
+                <label className="cursor-pointer flex items-center justify-between gap-3 rounded-2xl border border-outline-variant bg-canvas-raised px-3.5 py-3">
+                  <span>
+                    <span className="block font-label text-label-md text-on-surface">SMS escalation for urgent alerts</span>
+                    <span className="block text-body-sm text-text-secondary">Not sending yet: no SMS service is connected. Red alerts still appear on the dashboard.</span>
+                  </span>
+                  <input type="checkbox" name="sms" defaultChecked={settings.smsEscalation} className="sr-only peer" />
+                  <span
+                    aria-hidden="true"
+                    className="relative shrink-0 w-11 h-6 rounded-full bg-outline-variant transition-colors peer-checked:bg-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary after:absolute after:top-0.5 after:left-0.5 after:w-5 after:h-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5"
+                  />
                 </label>
                 <label className="flex flex-col gap-1">
                   <span className="font-label text-label-md text-on-surface">Phone</span>

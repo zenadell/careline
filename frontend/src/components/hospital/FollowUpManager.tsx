@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Icon } from "@/components/ui/Icon";
@@ -10,9 +11,11 @@ import { useToast } from "@/components/ui/useToast";
 import { cancelFollowUp, scheduleFollowUp } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
 import { todayLagos } from "@/lib/api/map";
-import type { FollowUp, FollowUpQueue } from "@/lib/types";
+import type { FollowUpTab } from "@/lib/api";
+import type { FollowUp } from "@/lib/types";
 
-const TABS: { key: FollowUpQueue; label: string }[] = [
+const TABS: { key: FollowUpTab; label: string }[] = [
+  { key: "all", label: "All" },
   { key: "scheduled", label: "Scheduled" },
   { key: "completed", label: "Completed" },
   { key: "missed", label: "Missed" },
@@ -22,13 +25,18 @@ const TABS: { key: FollowUpQueue; label: string }[] = [
 
 export function FollowUpManager({
   items: initial,
+  counts,
+  tab,
+  pager,
   purposes,
   patients,
   staff,
   canSchedule,
 }: {
   items: FollowUp[];
-  totals: Record<FollowUpQueue, number>;
+  counts: Record<FollowUpTab, number>;
+  tab: FollowUpTab;
+  pager?: React.ReactNode;
   purposes: string[];
   patients: { id: string; name: string; ref: string }[];
   staff: { id: string; name: string }[];
@@ -38,10 +46,9 @@ export function FollowUpManager({
   const TODAY = todayLagos();
   const [items, setItems] = useState(initial);
   const [cancelling, setCancelling] = useState<string | null>(null);
-  const [tab, setTab] = useState<FollowUpQueue>("scheduled");
   const [busy, setBusy] = useState(false);
   const { toast, node } = useToast();
-  const rows = items.filter((i) => i.queue === tab);
+  const rows = tab === "all" ? items : items.filter((i) => i.queue === tab);
 
   return (
     <>
@@ -53,18 +60,18 @@ export function FollowUpManager({
             {TABS.map((t) => {
               const selected = t.key === tab;
               return (
-                <button
+                <Link
                   key={t.key}
                   role="tab"
-                  type="button"
+                  href={t.key === "all" ? "/follow-ups" : `/follow-ups?tab=${t.key}`}
+                  scroll={false}
                   id={`tab-${t.key}`}
                   aria-selected={selected}
                   aria-controls="followup-panel"
-                  onClick={() => setTab(t.key)}
                   className={`px-3.5 py-2 rounded-full text-label-md font-label transition-colors duration-state-change ${selected ? "bg-primary text-on-primary" : "bg-surface-card border border-outline-variant text-on-surface hover:bg-soft-blush"}`}
                 >
-                  {t.label} ({items.filter((i) => i.queue === t.key).length})
-                </button>
+                  {t.label} ({counts[t.key].toLocaleString("en-GB")})
+                </Link>
               );
             })}
           </div>
@@ -133,13 +140,14 @@ export function FollowUpManager({
                 </tbody>
               </table>
             </div>
+            {pager}
           </div>
         </div>
 
         {canSchedule && (
         <aside className="lg:col-span-4 cl-card p-5 flex flex-col gap-gutter-md" aria-label="Schedule follow-up">
           <header>
-            <h2 className="font-headline text-headline-md text-on-surface">Schedule Follow-up Call</h2>
+            <h2 className="font-headline text-[17px] leading-6 text-on-surface">Schedule Follow-up Call</h2>
             <p className="text-body-sm text-text-secondary">Configure an automated CareLine voice check-in</p>
           </header>
           <form
@@ -153,7 +161,6 @@ export function FollowUpManager({
               try {
                 const created = await scheduleFollowUp({ patientId, reason: String(f.get("purpose")), date: String(f.get("date")), time: String(f.get("time")), assignedTo: String(f.get("assigned")) });
                 setItems((prev) => [{ ...created, worker: staff.find((s) => s.id === String(f.get("assigned")))?.name ?? created.worker }, ...prev]);
-                setTab("scheduled");
                 toast(`Voice call scheduled for ${patient?.name ?? "the patient"}`);
                 router.refresh();
               } catch (err) {

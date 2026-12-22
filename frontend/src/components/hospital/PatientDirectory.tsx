@@ -32,11 +32,13 @@ export function PatientDirectory({
   canRegister,
   initialQuery,
   initialRegisterOpen,
+  staff,
 }: {
   patients: Patient[];
   canRegister: boolean;
   initialQuery: string;
   initialRegisterOpen: boolean;
+  staff: { id: string; name: string }[];
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [status, setStatus] = useState<string>("All Statuses");
@@ -183,7 +185,7 @@ export function PatientDirectory({
         </div>
       </section>
 
-      {canRegister && <RegisterDialog open={registerOpen} onClose={() => setRegisterOpen(false)} />}
+      {canRegister && <RegisterDialog open={registerOpen} onClose={() => setRegisterOpen(false)} staff={staff} />}
     </>
   );
 }
@@ -192,7 +194,7 @@ const label = "font-label text-label-md text-on-surface";
 const check = "mt-0.5 rounded border-outline text-primary focus:ring-primary h-5 w-5 shrink-0";
 
 /** POST /hospital/patients — fields follow PatientRegisterIn in backend/app/schemas.py. */
-function RegisterDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+function RegisterDialog({ open, onClose, staff }: { open: boolean; onClose: () => void; staff: { id: string; name: string }[] }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
@@ -230,6 +232,7 @@ function RegisterDialog({ open, onClose }: { open: boolean; onClose: () => void 
               method: s("c_method") === "written" ? "written" : "verbal",
             },
             auto_schedule_checkins: f.get("auto") === "on",
+            assigned_to: s("assigned_to") || null,
           };
           setBusy(true);
           setError(null);
@@ -290,6 +293,19 @@ function RegisterDialog({ open, onClose }: { open: boolean; onClose: () => void 
           <label className="flex flex-col gap-1">
             <span className={label}>Parity (optional)</span>
             <input name="parity" type="number" min={0} max={30} className={field} />
+          </label>
+          <label className="flex flex-col gap-1 sm:col-span-2">
+            <span className={label}>Assigned worker</span>
+            <select name="assigned_to" defaultValue="" className={field} aria-invalid={!!fieldError("assigned_to")}>
+              <option value="">Not assigned yet</option>
+              {staff.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+            <span className="text-body-sm text-text-secondary">Her usual nurse or midwife. Her check-in calls are listed under this person. Alerts still go to the whole team. You can change it later on her profile.</span>
+            {fieldError("assigned_to") && <span className="text-body-sm text-critical">{fieldError("assigned_to")}</span>}
           </label>
         </div>
         <label className="flex flex-col gap-1">

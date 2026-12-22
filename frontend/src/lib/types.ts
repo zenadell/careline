@@ -63,6 +63,8 @@ export interface Patient {
   location: string;
   address: string;
   assignedWorker: string;
+  /** Staff user id behind assignedWorker (profile only). */
+  assignedWorkerId?: string | null;
   status: Labelled;
   nextFollowUp: string;
   /** ISO local date-time of the next follow-up, used for sorting. */
@@ -132,6 +134,8 @@ export interface CallRecord {
   duration: string;
   purpose: string;
   outcome: Labelled;
+  /** False when she was not reached or the call is still going, so symptoms were not fully checked. */
+  completed: boolean;
   followUpStatus: Labelled;
   channel: string; // e.g. "Outbound PSTN • Yoruba (Translated to English)"
   transcript: TranscriptLine[];
@@ -189,6 +193,8 @@ export interface NewPatientInput {
   emergency_contact?: { name: string; relationship: string; phone: string; language: "pcm" | "en" | "yo" | "ha" | "ig" } | null;
   consent: { data_processing: boolean; automated_calls: boolean; sms: boolean; call_recording: boolean; method: "verbal" | "written" };
   auto_schedule_checkins: boolean;
+  /** Staff user id of her usual worker; null = nobody yet. */
+  assigned_to?: string | null;
 }
 
 export interface Appointment {

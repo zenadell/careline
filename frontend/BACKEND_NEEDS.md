@@ -6,7 +6,8 @@
 > - The facility name cannot be changed in settings (item 5): the platform approved the facility under that name.
 > - Patient lists return the town (`area`), not the full address.
 > - An appointment's `time` is null until staff set one.
-> - Not on a screen yet: choosing a patient's assigned worker when registering or editing (the API accepts `assigned_to`), and page controls for long lists (the API accepts `limit` and `offset`).
+> - Since then, on the frontend: the assigned worker can be chosen when registering a patient and changed on her profile; calls, follow-ups and alerts have page buttons (20 per page, total from `X-Total-Count`).
+> - Follow-up tabs use several statuses at once: `GET /follow-ups?status=scheduled,dispatching,in_progress` (item 11, built).
 >
 > The original request is kept below for reference.
 

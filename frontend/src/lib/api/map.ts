@@ -189,6 +189,7 @@ export function mapPatientDetail(d: BPatientDetail, facility: string, staffNames
     location: p.address ?? "—",
     address,
     assignedWorker: (p.assigned_to && staffNames.get(p.assigned_to)) || "Not assigned",
+    assignedWorkerId: p.assigned_to,
     status: patientStatus(p.status, pg?.status),
     ...nextFollowUpFor(d.follow_ups),
     updatedAt: d.timeline[0]?.at ?? "",
@@ -263,21 +264,25 @@ export function mapAlertRow(a: BAlertRow, ctx: { staffNames: Map<string, string>
   };
 }
 
+/** The same words for the same symptom, recorded more than once in a call, are shown once. */
+function uniqueQuotes<T extends { code: string; patient_words: string }>(symptoms: T[]): T[] {
+  return [...new Map(symptoms.filter((s) => s.patient_words).map((s) => [`${s.code}|${s.patient_words}`, s])).values()];
+}
+
 export function mapAlertDetail(a: BAlertDetail, call: BCallDetail | null, ctx: { staffNames: Map<string, string>; symptomLabels?: Record<string, string> }): Alert {
   const base = mapAlertRow(a, ctx);
   const label = (c: string) => ctx.symptomLabels?.[c] ?? humanize(c);
   const present = call?.symptoms.filter((s) => s.present) ?? [];
+  const codes = [...new Set(present.map((s) => s.code))];
   return {
     ...base,
     patientRef: a.patient?.hospital_number ?? base.patientRef,
-    symptoms: present.map((s) => label(s.code)).join(", ") || base.symptoms,
-    symptomChips: present.map((s) => label(s.code)),
+    symptoms: codes.map(label).join(", ") || base.symptoms,
+    symptomChips: codes.map(label),
     callSummary: a.call?.summary || (a.request_reason ? `She wrote: “${a.request_reason}”` : base.callSummary),
     ruleProtocol: a.assessment?.rules_version ?? "—",
     explanation: a.assessment?.explanation.join(" ") || base.explanation,
-    excerpt: present
-      .filter((s) => s.patient_words)
-      .map((s) => ({ speaker: "patient" as const, label: `Patient • ${label(s.code)}`, time: fmtTime(s.at), text: s.patient_words, flagged: true })),
+    excerpt: uniqueQuotes(present).map((s) => ({ speaker: "patient" as const, label: `Patient • ${label(s.code)}`, time: fmtTime(s.at), text: s.patient_words, flagged: true })),
     notes: [...a.notes.map((n) => `${n.text}\n— ${n.author}, ${fmtDateTime(n.at)}`), ...(a.resolution_note ? [`Resolution: ${a.resolution_note}`] : [])],
     location: a.call?.location ? `${a.call.location}${a.call.location_matched ? " (matches address on file)" : a.call.location_matched === false ? " (does not match address on file)" : ""}` : undefined,
     patientContact: a.patient
@@ -322,6 +327,7 @@ export function mapCallRow(c: BCallRow, alertByCall: Map<string, BAlertRow>): Ca
     duration: duration(c),
     purpose: CALL_PURPOSE[c.call_type] ?? humanize(c.call_type),
     outcome: CALL_OUTCOME[c.status] ?? { label: humanize(c.status), tone: "neutral" },
+    completed: c.status === "completed",
     followUpStatus: alert
       ? alert.status === "resolved"
         ? { label: "Alert resolved", tone: "success" }
@@ -343,14 +349,15 @@ export function mapCallDetail(c: BCallDetail, alertByCall: Map<string, BAlertRow
   const row = mapCallRow(c, alertByCall);
   const label = (code: string) => symptomLabels?.[code] ?? humanize(code);
   const last = c.assessments[c.assessments.length - 1];
+  // The assistant can record the same symptom several times in one call: show each once, and a "yes" always wins over a "no".
   const present = c.symptoms.filter((s) => s.present);
+  const reported = new Set(present.map((s) => s.code));
+  const denied = new Set(c.symptoms.filter((s) => !reported.has(s.code)).map((s) => s.code));
   const transcript: TranscriptLine[] = c.transcript.map((t, i) => {
     const patient = /user|patient|caller/i.test(t.role ?? "");
     return { speaker: patient ? "patient" : "assistant", label: patient ? "Patient" : t.role === "system" ? "System" : "CareLine", time: t.at ? fmtTime(t.at) : `#${i + 1}`, text: t.text ?? "" };
   });
-  const words: TranscriptLine[] = present
-    .filter((s) => s.patient_words)
-    .map((s) => ({ speaker: "patient", label: `Patient • ${label(s.code)}`, time: fmtTime(s.at), text: s.patient_words, flagged: last?.level === "red" || last?.level === "amber" }));
+  const words: TranscriptLine[] = uniqueQuotes(present).map((s) => ({ speaker: "patient", label: `Patient • ${label(s.code)}`, time: fmtTime(s.at), text: s.patient_words, flagged: last?.level === "red" || last?.level === "amber" }));
   const conf = c.symptoms.length ? Math.round((c.symptoms.reduce((n, s) => n + s.confidence, 0) / c.symptoms.length) * 100) : 0;
   const level = last?.level;
   return {
@@ -358,7 +365,10 @@ export function mapCallDetail(c: BCallDetail, alertByCall: Map<string, BAlertRow
     channel: `${row.channel} • ${languageLabel(c.language)}${c.location ? ` • Location: ${c.location}` : ""}`,
     transcript: [...transcript, ...words],
     summary: c.summary || (c.status === "completed" ? "No summary recorded." : "The call did not connect."),
-    symptoms: c.symptoms.map((s) => ({ label: `${label(s.code)}${s.present ? "" : " — denied"}`, tone: s.present ? (level === "red" ? "critical" : "warning") : "neutral" })),
+    symptoms: [
+      ...[...reported].map((code): Labelled => ({ label: label(code), tone: level === "red" ? "critical" : "warning" })),
+      ...[...denied].map((code): Labelled => ({ label: `${label(code)} — denied`, tone: "neutral" })),
+    ],
     confidence: conf,
     rule: last && last.matched_rules.length ? { code: last.matched_rules.join(", "), text: last.explanation.join(" ") } : undefined,
     nextStep:

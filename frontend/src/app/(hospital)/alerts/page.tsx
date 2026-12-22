@@ -3,17 +3,19 @@ import { Icon } from "@/components/ui/Icon";
 import { Pill, toneText } from "@/components/ui/Pill";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { button } from "@/components/ui/button";
-import { getDashboard, listAlerts } from "@/lib/api";
+import { PAGE_SIZE, Pager, pageParam } from "@/components/ui/Pager";
+import { getDashboard, listAlertsPage } from "@/lib/api";
 
 /** Shows a signed-in person's own data, so it waits for the backend (no static shell). */
 export const instant = false;
 
 export const metadata = { title: "Clinical Alert Centre — CareLine" };
 
-export default async function AlertsPage() {
-  const [alerts, dash] = await Promise.all([listAlerts(), getDashboard()]);
-  const critical = alerts.filter((a) => a.level === "critical").length;
-  const review = alerts.filter((a) => a.level === "review").length;
+export default async function AlertsPage({ searchParams }: PageProps<"/alerts">) {
+  const page = pageParam((await searchParams).page);
+  const [{ alerts, total }, dash] = await Promise.all([listAlertsPage(page, PAGE_SIZE), getDashboard()]);
+  // Counts cover the whole queue, not just this page.
+  const { critical, review } = dash.kpis.openAlerts;
 
   return (
     <>
@@ -93,6 +95,11 @@ export default async function AlertsPage() {
             </article>
           );
         })}
+        {(total > PAGE_SIZE || page > 1) && (
+          <div className="cl-card overflow-hidden [&>nav]:border-t-0">
+            <Pager page={page} total={total} basePath="/alerts" noun="open alerts" />
+          </div>
+        )}
       </section>
     </>
   );

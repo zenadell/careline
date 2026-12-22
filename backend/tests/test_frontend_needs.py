@@ -238,6 +238,20 @@ async def test_paging(nurse, path):
     assert paged == ids
 
 
+async def test_follow_up_status_filter(nurse):
+    async def get(status):
+        return await nurse.get(f"{H}/follow-ups", params={"status": status})
+    pid = await register(nurse, full_name="Filter Mother")
+    fid = (await nurse.post(f"{H}/patients/{pid}/call-now")).json()["id"]  # now being dialled, no longer "scheduled"
+    assert fid not in [f["id"] for f in (await get("scheduled")).json()]
+    several = await get("scheduled,dispatching,in_progress")
+    assert fid in [f["id"] for f in several.json()]
+    assert {f["status"] for f in several.json()} <= {"scheduled", "dispatching", "in_progress"}
+    counts = [int((await get(s)).headers["x-total-count"]) for s in ("scheduled", "dispatching", "in_progress")]
+    assert int(several.headers["x-total-count"]) == sum(counts)
+    assert (await get("scheduled,nonsense")).status_code == 422
+
+
 async def test_alert_notes(nurse, other_nurse, app_db):
     a = (await nurse.get(f"{H}/alerts?status=all")).json()[0]
     url = f"{H}/alerts/{a['id']}/notes"

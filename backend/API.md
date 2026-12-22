@@ -53,7 +53,7 @@ actions, so you can hide buttons the user can't use.
 | Consent | `POST /patients/{id}/consents {consent_type, granted}` (withdrawing automated_calls cancels pending calls) |
 | Delivery | `POST /patients/{id}/delivery {delivery_date}` (switches to postnatal checks) |
 | Appointments | `GET /appointments?from=&to=&status=`, `PATCH /appointments/{id} {date?, time?, status?: attended\|missed}` (moving a visit moves its reminder call) |
-| Follow-ups | `GET /follow-ups?status=`, `POST /patients/{id}/follow-ups {scheduled_at, reason?, assigned_to?}`, `POST /follow-ups/{id}/cancel` |
+| Follow-ups | `GET /follow-ups?status=` (one status, or several separated by commas: `scheduled,dispatching,in_progress`), `POST /patients/{id}/follow-ups {scheduled_at, reason?, assigned_to?}`, `POST /follow-ups/{id}/cancel` |
 | Call now | `POST /patients/{id}/call-now` (rings at once) |
 | Call history and summary | `GET /calls`, `GET /calls/{id}` (transcript, symptoms, rules-engine result) |
 | Alert centre | `GET /alerts?status=active\|resolved\|all` (red first, oldest first) |

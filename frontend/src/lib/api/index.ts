@@ -17,7 +17,6 @@ import type {
   Facility,
   FacilitySettings,
   FollowUp,
-  FollowUpQueue,
   MotherHistoryItem,
   MotherHome,
   MotherProfile,
@@ -46,7 +45,7 @@ import {
   roleLabel,
   todayLagos,
 } from "./map";
-import { backendGet } from "./server-http";
+import { backendGet, backendPage } from "./server-http";
 
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 
@@ -228,6 +227,12 @@ export async function listAlerts(status: "active" | "all" = "active"): Promise<A
   return rows.map((a) => mapAlertRow(a, { staffNames: names }));
 }
 
+/** One page of the active alert queue (red first, oldest first), with the full count. */
+export async function listAlertsPage(page: number, pageSize: number): Promise<{ alerts: Alert[]; total: number }> {
+  const [{ rows, total }, names] = await Promise.all([backendPage<BAlertRow>("/hospital/alerts?status=active", page, pageSize), staffNames()]);
+  return { alerts: rows.map((a) => mapAlertRow(a, { staffNames: names })), total };
+}
+
 export async function getAlert(id: string): Promise<Alert | null> {
   if (!isUuid(id)) return null;
   const a = await backendGet<BAlertDetail | null>(`/hospital/alerts/${id}`, { portal: "hospital", allow404: true });
@@ -240,22 +245,40 @@ export async function getAlert(id: string): Promise<Alert | null> {
   return mapAlertDetail(a, call, { staffNames: names, symptomLabels: ref.symptom_codes });
 }
 
-/** The list of calls; the one in `selectedId` (or the newest) comes with its transcript. */
-export async function listCalls(selectedId?: string): Promise<CallRecord[]> {
-  const [rows, byCall, ref] = await Promise.all([rawCalls(), alertsByCall(), rawReference()]);
-  const pick = rows.find((c) => c.id === selectedId) ?? rows[0];
-  const detail = pick ? await backendGet<BCallDetail | null>(`/hospital/calls/${pick.id}`, { portal: "hospital", allow404: true }) : null;
-  return rows.map((c) => (detail && c.id === detail.id ? mapCallDetail(detail, byCall, ref.symptom_codes) : mapCallRow(c, byCall)));
+/**
+ * One page of calls (newest first), plus the opened call with its transcript.
+ * `opened` is the call in `selectedId` even when it is on another page, and null when it does not exist:
+ * never fall back to a different call, because that would show another patient's conversation.
+ */
+export async function listCallsPage(page: number, pageSize: number, selectedId?: string): Promise<{ calls: CallRecord[]; total: number; opened: CallRecord | null }> {
+  const [{ rows, total }, byCall, ref] = await Promise.all([backendPage<BCallRow>("/hospital/calls", page, pageSize), alertsByCall(), rawReference()]);
+  const id = selectedId ?? rows[0]?.id;
+  const detail = id && isUuid(id) ? await backendGet<BCallDetail | null>(`/hospital/calls/${id}`, { portal: "hospital", allow404: true }) : null;
+  const opened = detail && mapCallDetail(detail, byCall, ref.symptom_codes);
+  return { calls: rows.map((c) => (c.id === opened?.id ? opened : mapCallRow(c, byCall))), total, opened };
 }
 
-export async function listFollowUps(): Promise<{ items: FollowUp[]; totals: Record<FollowUpQueue, number>; purposes: string[] }> {
-  const [rows, names] = await Promise.all([rawFollowUps(), staffNames()]);
-  const items = rows.map((f) => mapFollowUp(f, names));
-  const totals: Record<FollowUpQueue, number> = { scheduled: 0, completed: 0, missed: 0, failed: 0, awaiting: 0 };
-  for (const i of items) totals[i.queue]++;
+/** Follow-up tabs: "all", or the backend statuses in each queue (must match FU_QUEUE in map.ts). */
+export const FOLLOW_UP_TABS = ["all", "scheduled", "completed", "missed", "failed", "awaiting"] as const;
+export type FollowUpTab = (typeof FOLLOW_UP_TABS)[number];
+const TAB_STATUS: Record<Exclude<FollowUpTab, "all">, string> = { scheduled: "scheduled,dispatching,in_progress", completed: "completed", missed: "no_answer", failed: "failed,blocked", awaiting: "cancelled" };
+const tabPath = (tab: FollowUpTab) => (tab === "all" ? "/hospital/follow-ups" : `/hospital/follow-ups?status=${TAB_STATUS[tab]}`);
+
+/** One page of follow-ups for a tab, plus the count on every tab (read from X-Total-Count). */
+export async function listFollowUpsPage(
+  tab: FollowUpTab,
+  page: number,
+  pageSize: number,
+): Promise<{ items: FollowUp[]; total: number; counts: Record<FollowUpTab, number>; purposes: string[] }> {
+  const [{ rows, total }, names, ...counts] = await Promise.all([
+    backendPage<BFollowUp>(tabPath(tab), page, pageSize),
+    staffNames(),
+    ...FOLLOW_UP_TABS.map((t) => (t === tab ? null : backendPage<BFollowUp>(tabPath(t), 1, 1))),
+  ]);
   return {
-    items,
-    totals,
+    items: rows.map((f) => mapFollowUp(f, names)),
+    total,
+    counts: Object.fromEntries(FOLLOW_UP_TABS.map((t, i) => [t, t === tab ? total : (counts[i]?.total ?? 0)])) as Record<FollowUpTab, number>,
     purposes: ["Routine antenatal check-in", "Blood pressure follow-up", "Medication adherence check", "Postnatal check-in", "Missed appointment follow-up"],
   };
 }

@@ -415,13 +415,19 @@ def _call_row(c: Call, name: str | None = None) -> dict:
             if c.started_at and c.ended_at else None}
 
 
+FOLLOW_UP_STATUSES = {"scheduled", "dispatching", "in_progress", "completed", "no_answer", "failed", "cancelled", "blocked"}
+
+
 @router.get("/follow-ups")
-async def list_follow_ups(response: Response, status: str = Query("", max_length=20),
+async def list_follow_ups(response: Response, status: str = Query("", max_length=120),
                           limit: int = Query(200, ge=1, le=200), offset: int = Query(0, ge=0),
                           p: Principal = Depends(require("patients:read")), db: AsyncSession = Depends(get_db)):
     stmt = select(FollowUp, Patient.full_name, Patient.hospital_number).join(Patient, Patient.id == FollowUp.patient_id)
-    if status:
-        stmt = stmt.where(FollowUp.status == status)
+    if status:  # one status, or several separated by commas
+        wanted = {s.strip() for s in status.split(",")}
+        if not wanted <= FOLLOW_UP_STATUSES:
+            raise HTTPException(422, "Unknown follow-up status")
+        stmt = stmt.where(FollowUp.status.in_(wanted))
     # Waiting calls first (soonest at the top), then finished ones, newest first.
     waiting = FollowUp.status.in_(("scheduled", "dispatching", "in_progress"))
     order = (waiting.desc(), case((waiting, FollowUp.scheduled_at)).asc(), FollowUp.scheduled_at.desc(), FollowUp.id)

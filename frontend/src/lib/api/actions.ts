@@ -49,6 +49,8 @@ export const verifyOtp = (phone: string, code: string) => call<{ ok: true }>("PO
 
 export const registerPatient = (input: NewPatientInput) =>
   call<{ id: string; edd: string; gestational_weeks: number; follow_ups_scheduled: number }>("POST", "/hospital/patients", input);
+/** Give a patient a usual worker; null takes her off everyone's list. */
+export const assignPatientWorker = (patientId: string, userId: string | null) => call<unknown>("PATCH", `/hospital/patients/${patientId}`, { assigned_to: userId });
 
 /* ---------- Follow-ups ---------- */
 
