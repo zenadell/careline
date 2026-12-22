@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import { Icon } from "@/components/ui/Icon";
 import { Pill } from "@/components/ui/Pill";
 import { CallNowButton } from "@/components/hospital/CallNowButton";
-import { getCurrentUser, getPatient } from "@/lib/api";
+import { AssignWorker } from "@/components/hospital/AssignWorker";
+import { getCurrentUser, getPatient, listAssignableStaff } from "@/lib/api";
 import type { TimelineEvent } from "@/lib/types";
 
 /** Shows a signed-in person's own data, so it waits for the backend (no static shell). */
@@ -25,7 +26,7 @@ export async function generateMetadata({ params }: PageProps<"/patients/[id]">) 
 
 export default async function PatientProfilePage({ params }: PageProps<"/patients/[id]">) {
   const { id } = await params;
-  const [p, me] = await Promise.all([getPatient(id), getCurrentUser()]);
+  const [p, me, staff] = await Promise.all([getPatient(id), getCurrentUser(), listAssignableStaff()]);
   if (!p) notFound();
   const canCall = me.permissions.includes("followups:write") && p.status.tone !== "neutral" && !!p.consentFlags?.automated_calls;
   const initials = p.name.split(" ").map((n) => n[0]).slice(0, 2).join("");
@@ -73,7 +74,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-4 flex flex-col gap-gutter-md">
           <article className={card}>
-            <h2 className="font-headline text-headline-sm text-on-surface border-b border-outline-variant pb-2">Personal &amp; Contact Information</h2>
+            <h2 className="font-headline text-[17px] leading-6 text-on-surface border-b border-outline-variant pb-2">Personal &amp; Contact Information</h2>
             <dl className="grid grid-cols-1 gap-3">
               <div>
                 <dt className={lbl}>Address &amp; Location</dt>
@@ -92,7 +93,9 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
               </div>
               <div>
                 <dt className={lbl}>Assigned Healthcare Worker</dt>
-                <dd className="text-body-md text-on-surface">{p.assignedWorker}</dd>
+                <dd className="text-body-md text-on-surface">
+                  {me.permissions.includes("patients:write") ? <AssignWorker patientId={p.id} patientName={p.name} current={p.assignedWorkerId ?? null} staff={staff} /> : p.assignedWorker}
+                </dd>
               </div>
               <div>
                 <dt className={lbl}>Next CareLine Call</dt>
@@ -102,7 +105,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
           </article>
 
           <article className={card}>
-            <h2 className="font-headline text-headline-sm text-on-surface border-b border-outline-variant pb-2">Maternal &amp; Pregnancy Details</h2>
+            <h2 className="font-headline text-[17px] leading-6 text-on-surface border-b border-outline-variant pb-2">Maternal &amp; Pregnancy Details</h2>
             <dl className="grid grid-cols-2 gap-3">
               <div>
                 <dt className={lbl}>Last Menstrual Period</dt>
@@ -131,7 +134,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
         <article className={`lg:col-span-8 ${card}`}>
           <header className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant pb-3">
             <div>
-              <h2 className="font-headline text-headline-md text-on-surface">Patient Activity Timeline</h2>
+              <h2 className="font-headline text-[17px] leading-6 text-on-surface">Patient Activity Timeline</h2>
               <p className="text-body-sm text-text-secondary">Chronological record of voice calls, reported symptoms, alerts, and staff actions</p>
             </div>
             <span className="font-label text-label-sm px-2.5 py-1 rounded-full bg-soft-blush text-on-soft-blush">All Events ({p.timeline.length})</span>

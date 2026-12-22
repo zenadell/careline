@@ -33,16 +33,17 @@ export function AlertNotes({ alert, canAct }: { alert: Alert; canAct: boolean })
 
   return (
     <article className="cl-card p-5 flex flex-col gap-gutter-md">
-      <h2 className="font-headline text-headline-sm text-on-surface">Response &amp; Resolution</h2>
+      <h2 className="font-headline text-[17px] leading-6 text-on-surface">Response &amp; Resolution</h2>
 
       {alert.notes.length > 0 && (
-        <ul className="flex flex-col gap-2" aria-label="Notes">
-          {alert.notes.map((n) => (
-            <li key={n} className="p-3 rounded-xl bg-surface-subtle border border-outline-variant">
-              <p className="text-body-md text-on-surface whitespace-pre-wrap">{n}</p>
+        <ol className="relative flex flex-col gap-3 pl-5 before:absolute before:left-[5px] before:top-2 before:bottom-2 before:w-px before:bg-outline-variant" aria-label="Progress notes">
+          {alert.notes.map((n, i) => (
+            <li key={`${i}-${n}`} className="relative cl-fade-up" style={{ animationDelay: `${i * 50}ms` }}>
+              <span aria-hidden="true" className="absolute -left-5 top-3 w-[11px] h-[11px] rounded-full bg-primary ring-4 ring-surface-card" />
+              <p className="p-3 rounded-2xl bg-canvas-raised border border-outline-variant/70 text-body-md text-on-surface whitespace-pre-wrap">{n}</p>
             </li>
           ))}
-        </ul>
+        </ol>
       )}
 
       {resolved ? (

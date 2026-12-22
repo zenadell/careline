@@ -189,6 +189,7 @@ export function mapPatientDetail(d: BPatientDetail, facility: string, staffNames
     location: p.address ?? "—",
     address,
     assignedWorker: (p.assigned_to && staffNames.get(p.assigned_to)) || "Not assigned",
+    assignedWorkerId: p.assigned_to,
     status: patientStatus(p.status, pg?.status),
     ...nextFollowUpFor(d.follow_ups),
     updatedAt: d.timeline[0]?.at ?? "",

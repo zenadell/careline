@@ -46,7 +46,7 @@ import {
   roleLabel,
   todayLagos,
 } from "./map";
-import { backendGet } from "./server-http";
+import { backendGet, backendPage } from "./server-http";
 
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 
@@ -228,6 +228,12 @@ export async function listAlerts(status: "active" | "all" = "active"): Promise<A
   return rows.map((a) => mapAlertRow(a, { staffNames: names }));
 }
 
+/** One page of the active alert queue (red first, oldest first), with the full count. */
+export async function listAlertsPage(page: number, pageSize: number): Promise<{ alerts: Alert[]; total: number }> {
+  const [{ rows, total }, names] = await Promise.all([backendPage<BAlertRow>("/hospital/alerts?status=active", page, pageSize), staffNames()]);
+  return { alerts: rows.map((a) => mapAlertRow(a, { staffNames: names })), total };
+}
+
 export async function getAlert(id: string): Promise<Alert | null> {
   if (!isUuid(id)) return null;
   const a = await backendGet<BAlertDetail | null>(`/hospital/alerts/${id}`, { portal: "hospital", allow404: true });
@@ -240,12 +246,45 @@ export async function getAlert(id: string): Promise<Alert | null> {
   return mapAlertDetail(a, call, { staffNames: names, symptomLabels: ref.symptom_codes });
 }
 
+/** One page of calls (newest first); the one in `selectedId` (or the first on the page) comes with its transcript. */
+export async function listCallsPage(page: number, pageSize: number, selectedId?: string): Promise<{ calls: CallRecord[]; total: number }> {
+  const [{ rows, total }, byCall, ref] = await Promise.all([backendPage<BCallRow>("/hospital/calls", page, pageSize), alertsByCall(), rawReference()]);
+  const pick = rows.find((c) => c.id === selectedId) ?? rows[0];
+  const detail = pick ? await backendGet<BCallDetail | null>(`/hospital/calls/${pick.id}`, { portal: "hospital", allow404: true }) : null;
+  return { calls: rows.map((c) => (detail && c.id === detail.id ? mapCallDetail(detail, byCall, ref.symptom_codes) : mapCallRow(c, byCall))), total };
+}
+
 /** The list of calls; the one in `selectedId` (or the newest) comes with its transcript. */
 export async function listCalls(selectedId?: string): Promise<CallRecord[]> {
   const [rows, byCall, ref] = await Promise.all([rawCalls(), alertsByCall(), rawReference()]);
   const pick = rows.find((c) => c.id === selectedId) ?? rows[0];
   const detail = pick ? await backendGet<BCallDetail | null>(`/hospital/calls/${pick.id}`, { portal: "hospital", allow404: true }) : null;
   return rows.map((c) => (detail && c.id === detail.id ? mapCallDetail(detail, byCall, ref.symptom_codes) : mapCallRow(c, byCall)));
+}
+
+/** Follow-up tabs: "all", or one backend status per queue. */
+export const FOLLOW_UP_TABS = ["all", "scheduled", "completed", "missed", "failed", "awaiting"] as const;
+export type FollowUpTab = (typeof FOLLOW_UP_TABS)[number];
+const TAB_STATUS: Record<Exclude<FollowUpTab, "all">, string> = { scheduled: "scheduled", completed: "completed", missed: "no_answer", failed: "failed", awaiting: "cancelled" };
+const tabPath = (tab: FollowUpTab) => (tab === "all" ? "/hospital/follow-ups" : `/hospital/follow-ups?status=${TAB_STATUS[tab]}`);
+
+/** One page of follow-ups for a tab, plus the count on every tab (read from X-Total-Count). */
+export async function listFollowUpsPage(
+  tab: FollowUpTab,
+  page: number,
+  pageSize: number,
+): Promise<{ items: FollowUp[]; total: number; counts: Record<FollowUpTab, number>; purposes: string[] }> {
+  const [{ rows, total }, names, ...counts] = await Promise.all([
+    backendPage<BFollowUp>(tabPath(tab), page, pageSize),
+    staffNames(),
+    ...FOLLOW_UP_TABS.map((t) => (t === tab ? null : backendPage<BFollowUp>(tabPath(t), 1, 1))),
+  ]);
+  return {
+    items: rows.map((f) => mapFollowUp(f, names)),
+    total,
+    counts: Object.fromEntries(FOLLOW_UP_TABS.map((t, i) => [t, t === tab ? total : (counts[i]?.total ?? 0)])) as Record<FollowUpTab, number>,
+    purposes: ["Routine antenatal check-in", "Blood pressure follow-up", "Medication adherence check", "Postnatal check-in", "Missed appointment follow-up"],
+  };
 }
 
 export async function listFollowUps(): Promise<{ items: FollowUp[]; totals: Record<FollowUpQueue, number>; purposes: string[] }> {

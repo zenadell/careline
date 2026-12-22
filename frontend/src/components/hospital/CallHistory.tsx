@@ -9,14 +9,14 @@ import { Pill, toneText } from "@/components/ui/Pill";
 import { button } from "@/components/ui/button";
 import type { CallRecord } from "@/lib/types";
 
-export function CallHistory({ calls, initialSelectedId }: { calls: CallRecord[]; initialSelectedId?: string }) {
+export function CallHistory({ calls, initialSelectedId, page = 1, pager }: { calls: CallRecord[]; initialSelectedId?: string; page?: number; pager?: React.ReactNode }) {
   const router = useRouter();
   const [selectedId, setSelectedId] = useState(initialSelectedId ?? calls[0]?.id);
   const call = calls.find((c) => c.id === selectedId) ?? calls[0];
   // Selecting a call re-renders the page on the server with that call's transcript.
   const select = (id: string) => {
     setSelectedId(id);
-    router.push(`/calls?call=${id}`, { scroll: false });
+    router.push(`/calls?call=${id}${page > 1 ? `&page=${page}` : ""}`, { scroll: false });
   };
 
   return (
@@ -71,6 +71,7 @@ export function CallHistory({ calls, initialSelectedId }: { calls: CallRecord[];
             </tbody>
           </table>
         </div>
+        {pager}
       </section>
 
       {call && !call.detailLoaded && (
@@ -84,7 +85,7 @@ export function CallHistory({ calls, initialSelectedId }: { calls: CallRecord[];
           <article className="lg:col-span-6 cl-card p-5 flex flex-col gap-gutter-md">
             <header className="flex items-center justify-between border-b border-outline-variant pb-3 gap-2">
               <div>
-                <h2 className="font-headline text-headline-md text-on-surface">Conversation Transcript</h2>
+                <h2 className="font-headline text-[17px] leading-6 text-on-surface">Conversation Transcript</h2>
                 <p className="text-body-sm text-text-secondary">
                   {call.patientName} • {call.channel}
                 </p>
@@ -107,7 +108,7 @@ export function CallHistory({ calls, initialSelectedId }: { calls: CallRecord[];
           <article className="lg:col-span-6 cl-card p-5 flex flex-col gap-gutter-md">
             <header className="flex items-center justify-between border-b border-outline-variant pb-3 gap-2">
               <div>
-                <h2 className="font-headline text-headline-md text-on-surface">Structured Clinical Review</h2>
+                <h2 className="font-headline text-[17px] leading-6 text-on-surface">Structured Clinical Review</h2>
                 <p className="text-body-sm text-text-secondary">AI-extracted findings for clinician-approved rule evaluation</p>
               </div>
               <span className="px-2.5 py-1 rounded-full bg-soft-blush text-on-soft-blush font-mono text-mono-sm whitespace-nowrap">Confidence: {call.confidence}%</span>
@@ -136,7 +137,7 @@ export function CallHistory({ calls, initialSelectedId }: { calls: CallRecord[];
               ) : (
                 <div className="p-3.5 rounded-xl border border-outline-variant bg-surface-subtle">
                   <div className="font-label text-label-md text-on-surface">Clinical Rule Result: No rule triggered</div>
-                  <p className="text-body-sm text-text-secondary">No rule was triggered in this check-in. This is not proof that the patient is medically safe.</p>
+                  <p className="text-body-sm text-text-secondary">No danger sign reported on this call. Keep following her usual care plan.</p>
                 </div>
               )}
               <div>

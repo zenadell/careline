@@ -55,7 +55,7 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-7 flex flex-col gap-gutter-md">
           <article className={card}>
-            <h2 className="font-headline text-headline-md text-on-surface">Why This Alert Was Raised</h2>
+            <h2 className="font-headline text-[17px] leading-6 text-on-surface">Why This Alert Was Raised</h2>
             <p className="text-body-md text-on-surface">{alert.explanation}</p>
             <div className="flex flex-wrap gap-2">
               {alert.symptomChips.map((c) => (
@@ -77,7 +77,7 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
 
           <article className={card}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-headline text-headline-md text-on-surface">{alert.source === "call" ? "Relevant Call Excerpt" : "Her Message"}</h2>
+              <h2 className="font-headline text-[17px] leading-6 text-on-surface">{alert.source === "call" ? "Relevant Call Excerpt" : "Her Message"}</h2>
               {alert.callId && (
                 <Link href={`/calls?call=${alert.callId}`} className="font-label text-label-md text-primary hover:underline">
                   Open full call
@@ -98,7 +98,7 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
 
         <div className="lg:col-span-5 flex flex-col gap-gutter-md">
           <article className="cl-card p-5 flex flex-col gap-3">
-            <h2 className="font-headline text-headline-sm text-on-surface border-b border-outline-variant pb-2">Patient &amp; Location Details</h2>
+            <h2 className="font-headline text-[17px] leading-6 text-on-surface border-b border-outline-variant pb-2">Patient &amp; Location Details</h2>
             <dl className="grid grid-cols-1 gap-2.5">
               <div>
                 <dt className={lbl}>Hospital Number</dt>

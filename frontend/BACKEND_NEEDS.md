@@ -6,9 +6,16 @@
 > - The facility name cannot be changed in settings (item 5): the platform approved the facility under that name.
 > - Patient lists return the town (`area`), not the full address.
 > - An appointment's `time` is null until staff set one.
-> - Not on a screen yet: choosing a patient's assigned worker when registering or editing (the API accepts `assigned_to`), and page controls for long lists (the API accepts `limit` and `offset`).
+> - Since then, on the frontend: the assigned worker can be chosen when registering a patient and changed on her profile; calls, follow-ups and alerts have page buttons (20 per page, total from `X-Total-Count`).
 >
 > The original request is kept below for reference.
+
+## New request (P3)
+
+### 11. Several statuses in one follow-up filter
+**Screen:** Follow-ups (`/follow-ups`), the queue tabs.
+**Now:** `GET /follow-ups?status=` takes one status, so each tab uses one: Scheduled = `scheduled`, Failed = `failed`. A call that is `dispatching` or `in_progress`, or one that is `blocked`, appears only under "All", so the tabs can add up to less than "All".
+**Later:** accept a comma-separated list, e.g. `?status=scheduled,dispatching,in_progress` and `?status=failed,blocked`, with `X-Total-Count` covering all of them.
 
 The frontend is connected to every endpoint in `backend/API.md` that a screen uses.
 This file lists what screens still need. Each item says which screen, what to add, and what the frontend does until then.

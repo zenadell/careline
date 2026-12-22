@@ -13,7 +13,9 @@ const BACKEND = process.env.CARELINE_API_URL ?? "http://127.0.0.1:8000";
 
 const FORWARDED = ["careline_session", "careline_csrf"];
 
-export async function backendGet<T>(path: string, opts: { portal: "hospital" | "mother" | "admin"; allow404?: boolean } = { portal: "hospital" }): Promise<T> {
+type Opts = { portal: "hospital" | "mother" | "admin"; allow404?: boolean };
+
+async function backendFetch(path: string, opts: Opts): Promise<Response | null> {
   const jar = await cookies();
   const cookie = FORWARDED.map((n) => (jar.get(n) ? `${n}=${jar.get(n)!.value}` : "")).filter(Boolean).join("; ");
   const ua = (await headers()).get("user-agent") ?? "";
@@ -21,7 +23,7 @@ export async function backendGet<T>(path: string, opts: { portal: "hospital" | "
     headers: { cookie, accept: "application/json", "user-agent": ua },
     cache: "no-store",
   });
-  if (res.ok) return (await res.json()) as T;
+  if (res.ok) return res;
 
   const err = await toApiError(res);
   const login = opts.portal === "mother" ? "/mother/login" : opts.portal === "admin" ? "/admin/login" : "/login";
@@ -33,6 +35,20 @@ export async function backendGet<T>(path: string, opts: { portal: "hospital" | "
     const reason = /portal only/i.test(err.message) ? "Please sign in to continue." : err.message;
     redirect(`${login}?reason=${encodeURIComponent(reason)}`);
   }
-  if (res.status === 404 && opts.allow404) return null as T;
+  if (res.status === 404 && opts.allow404) return null;
   throw new ApiError(res.status, err.message, err.fields);
+}
+
+export async function backendGet<T>(path: string, opts: Opts = { portal: "hospital" }): Promise<T> {
+  const res = await backendFetch(path, opts);
+  return (res ? await res.json() : null) as T;
+}
+
+/** One page of a list endpoint that supports limit/offset; the backend sends the full count in X-Total-Count. */
+export async function backendPage<T>(path: string, page: number, pageSize: number, opts: Opts = { portal: "hospital" }): Promise<{ rows: T[]; total: number }> {
+  const sep = path.includes("?") ? "&" : "?";
+  const res = await backendFetch(`${path}${sep}limit=${pageSize}&offset=${(page - 1) * pageSize}`, opts);
+  const rows = (res ? await res.json() : []) as T[];
+  const total = Number(res?.headers.get("x-total-count"));
+  return { rows, total: Number.isFinite(total) ? total : rows.length };
 }

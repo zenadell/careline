@@ -101,7 +101,7 @@ export function AppointmentsView({ items: initial, canEdit }: { items: Appointme
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <article className={`${view === "calendar" ? "lg:col-span-12" : "lg:col-span-4"} cl-card p-5 flex flex-col gap-gutter-md`}>
           <header className="flex items-center justify-between">
-            <h2 className="font-headline text-headline-sm text-on-surface">
+            <h2 className="font-headline text-[17px] leading-6 text-on-surface">
               {MONTHS[month.m]} {month.y}
             </h2>
             <div className="flex items-center gap-1">
