@@ -11,13 +11,13 @@ export default async function CallsPage({ searchParams }: PageProps<"/calls">) {
   const sp = await searchParams;
   const wanted = typeof sp.call === "string" ? sp.call : undefined;
   const page = pageParam(sp.page);
-  const { calls, total } = await listCallsPage(page, PAGE_SIZE, wanted);
-  const selected = wanted && calls.some((c) => c.id === wanted) ? wanted : calls[0]?.id;
+  const { calls, total, opened } = await listCallsPage(page, PAGE_SIZE, wanted);
   return (
     <CallHistory
       key={page}
       calls={calls}
-      initialSelectedId={selected}
+      opened={opened}
+      openId={wanted ?? calls[0]?.id}
       page={page}
       pager={<Pager page={page} total={total} basePath="/calls" noun="calls" />}
     />

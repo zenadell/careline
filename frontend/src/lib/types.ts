@@ -134,6 +134,8 @@ export interface CallRecord {
   duration: string;
   purpose: string;
   outcome: Labelled;
+  /** False when she was not reached or the call is still going, so symptoms were not fully checked. */
+  completed: boolean;
   followUpStatus: Labelled;
   channel: string; // e.g. "Outbound PSTN • Yoruba (Translated to English)"
   transcript: TranscriptLine[];

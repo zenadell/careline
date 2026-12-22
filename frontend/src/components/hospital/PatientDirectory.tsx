@@ -304,7 +304,7 @@ function RegisterDialog({ open, onClose, staff }: { open: boolean; onClose: () =
                 </option>
               ))}
             </select>
-            <span className="text-body-sm text-text-secondary">Her usual nurse or midwife. Alerts and calls go to this person first. You can change it later on her profile.</span>
+            <span className="text-body-sm text-text-secondary">Her usual nurse or midwife. Her check-in calls are listed under this person. Alerts still go to the whole team. You can change it later on her profile.</span>
             {fieldError("assigned_to") && <span className="text-body-sm text-critical">{fieldError("assigned_to")}</span>}
           </label>
         </div>

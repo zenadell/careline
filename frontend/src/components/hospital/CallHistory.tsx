@@ -9,10 +9,17 @@ import { Pill, toneText } from "@/components/ui/Pill";
 import { button } from "@/components/ui/button";
 import type { CallRecord } from "@/lib/types";
 
-export function CallHistory({ calls, initialSelectedId, page = 1, pager }: { calls: CallRecord[]; initialSelectedId?: string; page?: number; pager?: React.ReactNode }) {
+export function CallHistory({ calls, opened, openId, page = 1, pager }: { calls: CallRecord[]; opened: CallRecord | null; openId?: string; page?: number; pager?: React.ReactNode }) {
   const router = useRouter();
-  const [selectedId, setSelectedId] = useState(initialSelectedId ?? calls[0]?.id);
-  const call = calls.find((c) => c.id === selectedId) ?? calls[0];
+  const [selectedId, setSelectedId] = useState(openId);
+  // Follow the URL when it changes without a click here (Back button, a link to another call).
+  const [lastOpenId, setLastOpenId] = useState(openId);
+  if (openId !== lastOpenId) {
+    setLastOpenId(openId);
+    setSelectedId(openId);
+  }
+  // The opened call can be on another page. Never show a different call in its place.
+  const call = calls.find((c) => c.id === selectedId) ?? (opened?.id === selectedId ? opened : null);
   // Selecting a call re-renders the page on the server with that call's transcript.
   const select = (id: string) => {
     setSelectedId(id);
@@ -74,6 +81,12 @@ export function CallHistory({ calls, initialSelectedId, page = 1, pager }: { cal
         {pager}
       </section>
 
+      {selectedId && !call && (
+        <p role="status" className="p-5 cl-card text-body-md text-text-secondary text-center">
+          This call was not found. Choose a call from the list above.
+        </p>
+      )}
+
       {call && !call.detailLoaded && (
         <p role="status" className="p-5 cl-card text-body-md text-text-secondary text-center">
           Loading the conversation…
@@ -87,7 +100,7 @@ export function CallHistory({ calls, initialSelectedId, page = 1, pager }: { cal
               <div>
                 <h2 className="font-headline text-[17px] leading-6 text-on-surface">Conversation Transcript</h2>
                 <p className="text-body-sm text-text-secondary">
-                  {call.patientName} • {call.channel}
+                  {call.patientName} • {call.when} • {call.channel}
                 </p>
               </div>
               <span className="font-mono text-mono-sm px-2 py-1 rounded-full bg-surface-subtle text-on-surface">{call.duration}</span>
@@ -137,7 +150,9 @@ export function CallHistory({ calls, initialSelectedId, page = 1, pager }: { cal
               ) : (
                 <div className="p-3.5 rounded-xl border border-outline-variant bg-surface-subtle">
                   <div className="font-label text-label-md text-on-surface">Clinical Rule Result: No rule triggered</div>
-                  <p className="text-body-sm text-text-secondary">No danger sign reported on this call. Keep following her usual care plan.</p>
+                  <p className="text-body-sm text-text-secondary">
+                    {call.completed ? "No danger sign reported on this call. Keep following her usual care plan." : "This call was not completed, so her symptoms were not fully checked."}
+                  </p>
                 </div>
               )}
               <div>

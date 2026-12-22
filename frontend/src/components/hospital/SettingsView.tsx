@@ -208,7 +208,7 @@ export function SettingsView({
                 <label className="cursor-pointer flex items-center justify-between gap-3 rounded-2xl border border-outline-variant bg-canvas-raised px-3.5 py-3">
                   <span>
                     <span className="block font-label text-label-md text-on-surface">SMS escalation for urgent alerts</span>
-                    <span className="block text-body-sm text-text-secondary">Text the on-duty team when a red alert is raised.</span>
+                    <span className="block text-body-sm text-text-secondary">Not sending yet: no SMS service is connected. Red alerts still appear on the dashboard.</span>
                   </span>
                   <input type="checkbox" name="sms" defaultChecked={settings.smsEscalation} className="sr-only peer" />
                   <span

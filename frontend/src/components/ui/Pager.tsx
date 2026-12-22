@@ -3,10 +3,10 @@ import { Icon } from "./Icon";
 
 export const PAGE_SIZE = 20;
 
-/** Read ?page= safely: a whole number from 1 up. */
+/** Read ?page= safely: a whole number from 1 to a million. */
 export function pageParam(v: string | string[] | undefined): number {
   const n = Number(typeof v === "string" ? v : 1);
-  return Number.isInteger(n) && n > 0 ? n : 1;
+  return Number.isInteger(n) && n > 0 && n <= 1_000_000 ? n : 1;
 }
 
 /** Page numbers to show: first, last, and two either side of the current one, with gaps as "…". */
