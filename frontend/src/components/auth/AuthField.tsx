@@ -71,7 +71,7 @@ export function AuthButton({ busy, children, icon, ...rest }: React.ButtonHTMLAt
       type="submit"
       disabled={busy || rest.disabled}
       {...rest}
-      className="group relative w-full h-14 overflow-hidden rounded-2xl bg-primary text-on-primary font-label text-label-lg flex items-center justify-center gap-2 shadow-[0_16px_30px_-16px_var(--color-glow)] transition-all hover:bg-secondary-berry hover:shadow-[0_20px_36px_-16px_var(--color-glow)] active:scale-[0.985] disabled:opacity-60 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+      className="group relative w-full h-14 overflow-hidden rounded-2xl bg-primary text-on-primary font-label text-label-lg flex items-center justify-center gap-2 lg:shadow-[0_16px_30px_-16px_var(--color-glow)] transition-all hover:bg-secondary-berry lg:hover:shadow-[0_20px_36px_-16px_var(--color-glow)] active:scale-[0.985] disabled:opacity-60 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
     >
       <span aria-hidden className="absolute inset-y-0 -left-1/3 w-1/3 -skew-x-12 bg-white/20 translate-x-0 transition-transform duration-700 group-hover:translate-x-[420%]" />
       {icon && <Icon name={busy ? "progress_activity" : icon} size={20} className={busy ? "animate-spin" : ""} />}

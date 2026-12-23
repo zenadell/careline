@@ -46,16 +46,13 @@ export function AuthSplit({
 }) {
   const s = STORY[scene];
   return (
-    <div className="relative min-h-dvh lg:h-dvh lg:overflow-hidden bg-canvas flex items-center justify-center p-3 sm:p-6 lg:p-0 overflow-x-clip">
-      <div aria-hidden className="pointer-events-none absolute -top-48 -left-40 w-[40rem] h-[40rem] rounded-full bg-[radial-gradient(circle,rgba(143,29,61,0.14),transparent_62%)] cl-breathe" />
-      <div aria-hidden className="pointer-events-none absolute -bottom-56 -right-40 w-[40rem] h-[40rem] rounded-full bg-[radial-gradient(circle,rgba(249,199,155,0.28),transparent_62%)] cl-breathe" style={{ animationDelay: "2s" }} />
+    <div className="relative min-h-dvh lg:h-dvh lg:overflow-hidden bg-surface-card flex items-center justify-center overflow-x-clip">
 
       <motion.main
         initial={{ opacity: 0, y: 24, scale: 0.985 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.7, ease }}
-        className="relative w-full max-w-lg rounded-[28px] sm:rounded-[36px] bg-surface-card p-2.5 sm:p-3 shadow-[0_40px_80px_-40px_rgba(74,11,32,0.35)] border border-outline-variant/50 grid grid-cols-1 overflow-hidden
-          lg:max-w-none lg:h-dvh lg:rounded-none lg:p-0 lg:border-0 lg:shadow-none lg:grid-cols-[minmax(0,46fr)_minmax(0,54fr)] lg:gap-0"
+        className="relative w-full min-h-dvh lg:min-h-0 grid grid-cols-1 overflow-hidden lg:h-dvh lg:grid-cols-[minmax(0,46fr)_minmax(0,54fr)]"
       >
         <StoryPanel scene={scene} story={s} />
 
@@ -67,7 +64,7 @@ export function AuthSplit({
               <ThemeSwitch />
             </div>
           </div>
-          <div className={`relative w-full min-h-full ${wide ? "max-w-xl" : "max-w-sm"} mx-auto flex flex-col justify-center gap-6 px-3 pb-8 pt-12 sm:px-6 lg:px-8 lg:py-14`}>
+          <div className={`relative w-full min-h-full ${wide ? "max-w-xl" : "max-w-sm"} mx-auto flex flex-col justify-center gap-6 px-5 pt-[max(3.5rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-8 lg:px-8 lg:py-14`}>
             <motion.header initial="hidden" animate="show" variants={stagger} className="flex flex-col items-center text-center gap-1.5">
               <motion.div variants={rise}>
                 <Link href="/" className="inline-flex items-center gap-2.5 mb-4">
@@ -130,7 +127,7 @@ export function AuthSplit({
  */
 function MobileAccent() {
   return (
-    <div aria-hidden className="lg:hidden pointer-events-none absolute inset-x-0 top-0 h-56 overflow-hidden rounded-t-[22px]">
+    <div aria-hidden className="lg:hidden pointer-events-none absolute inset-x-0 top-0 h-56 overflow-hidden">
       <motion.div
         initial={{ opacity: 0, scale: 0.8 }}
         animate={{ opacity: 1, scale: 1 }}
