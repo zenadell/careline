@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { motion } from "motion/react";
 import { LogoMark } from "@/components/ui/Logo";
 import { ThemeSwitch } from "@/components/theme/ThemeSwitch";
+import { AccountMenu } from "./AccountMenu";
 import { motherNav } from "./nav";
 
 /** Desktop-only top navigation (phones use the floating bottom bar). */
@@ -36,9 +37,7 @@ export function TopNav() {
         </nav>
         <div className="flex items-center gap-3">
           <ThemeSwitch />
-          <Link href="/mother/my-info" aria-label="My information" className="w-10 h-10 rounded-full bg-peach text-on-peach flex items-center justify-center font-label text-label-md cl-soft-shadow">
-            AB
-          </Link>
+          <AccountMenu />
         </div>
       </div>
     </motion.header>

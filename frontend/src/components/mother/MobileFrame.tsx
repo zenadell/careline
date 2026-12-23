@@ -1,5 +1,8 @@
 import Link from "next/link";
 import { HoverCard, Reveal } from "@/components/motion/Motion";
+import { ThemeSwitch } from "@/components/theme/ThemeSwitch";
+import { LogoMark } from "@/components/ui/Logo";
+import { AccountMenu } from "./AccountMenu";
 import { BottomNav } from "./BottomNav";
 import { TopNav } from "./TopNav";
 
@@ -14,6 +17,19 @@ export function MobileFrame({ children }: { children: React.ReactNode }) {
       <div aria-hidden="true" className="pointer-events-none absolute -top-32 -right-24 w-[28rem] h-[28rem] rounded-full bg-rose/30 blur-3xl cl-breathe" />
       <div aria-hidden="true" className="pointer-events-none absolute top-[40%] -left-32 w-[26rem] h-[26rem] rounded-full bg-peach/25 blur-3xl cl-breathe" style={{ animationDelay: "2s" }} />
       <TopNav />
+      {/* Phones: slim bar with the logo, theme and account menu (sign out lives there). */}
+      <header className="lg:hidden relative z-30 flex items-center justify-between gap-3 px-gutter-md pt-[max(0.75rem,env(safe-area-inset-top))] pb-1 cl-fade-up">
+        <Link href="/mother" className="flex items-center gap-2">
+          <span className="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center">
+            <LogoMark size={20} />
+          </span>
+          <span className="font-headline text-headline-sm text-primary">CareLine</span>
+        </Link>
+        <div className="flex items-center gap-2">
+          <ThemeSwitch />
+          <AccountMenu />
+        </div>
+      </header>
       <div className="relative flex-1 flex flex-col">{children}</div>
       <BottomNav />
       <footer className="hidden lg:block relative mt-auto">

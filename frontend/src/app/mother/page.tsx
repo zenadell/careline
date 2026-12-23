@@ -5,7 +5,6 @@ import { CallbackButton } from "@/components/mother/CallbackButton";
 import { KickCounter } from "@/components/mother/KickCounter";
 import { Content, IconBadge, MobileFrame, SoftCard } from "@/components/mother/MobileFrame";
 import { ProgressRing } from "@/components/mother/ProgressRing";
-import { ThemeSwitch } from "@/components/theme/ThemeSwitch";
 import { getMotherHome, getMotherSupport } from "@/lib/api";
 import { babyWeekFor } from "@/lib/content/babyWeeks";
 
@@ -34,9 +33,6 @@ export default async function MotherHomePage() {
               <i className="bi bi-sun-fill text-peach" aria-hidden="true" /> Hello <strong className="text-dark-wine">{h.firstName}</strong>
             </p>
             <h1 className="font-headline text-headline-lg lg:text-display-lg text-dark-wine">how&apos;s your bump today?</h1>
-          </div>
-          <div className="lg:hidden shrink-0">
-            <ThemeSwitch />
           </div>
         </Reveal>
 

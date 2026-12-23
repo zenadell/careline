@@ -91,7 +91,10 @@ export function AppShell(props: ShellProps) {
                 </span>
               )}
             </Link>
-            <ThemeSwitch className="hidden md:inline-flex" />
+            {/* Wrapped: the switch sets its own display, which would override "hidden". On phones it lives in the profile menu. */}
+            <div className="hidden md:block">
+              <ThemeSwitch />
+            </div>
             <ProfileMenu user={user} login={cfg.login} />
           </div>
         </header>
@@ -162,7 +165,34 @@ function SidebarBody({
 
       <div className="flex-1 min-h-3" aria-hidden="true" />
       <PromoCard portal={portal} />
+      <SidebarSignOut login={cfg.login} />
     </div>
+  );
+}
+
+/** Always-visible sign out at the foot of the sidebar (and the phone drawer). */
+function SidebarSignOut({ login }: { login: string }) {
+  const router = useRouter();
+  const [leaving, setLeaving] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={leaving}
+      onClick={async () => {
+        setLeaving(true);
+        try {
+          await logout();
+        } catch {
+          /* already signed out */
+        }
+        router.replace(login);
+        router.refresh();
+      }}
+      className="group mx-3 mb-3 flex items-center gap-3 rounded-2xl px-3 py-2.5 font-label text-label-lg text-on-surface/80 transition-colors hover:bg-critical-container/70 hover:text-critical disabled:opacity-60"
+    >
+      <Icon name={leaving ? "progress_activity" : "logout"} size={20} className={leaving ? "animate-spin" : "transition-transform group-hover:translate-x-0.5"} />
+      {leaving ? "Signing out…" : "Sign out"}
+    </button>
   );
 }
 
@@ -300,13 +330,13 @@ function ProfileMenu({ user, login }: { user: ShellUser; login: string }) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6, scale: 0.97 }}
               transition={spring}
-              className="absolute right-0 top-12 z-50 w-56 cl-card !rounded-2xl p-2 origin-top-right"
+              className="absolute right-0 top-12 z-50 w-64 cl-card !rounded-2xl p-2 origin-top-right"
             >
               <div className="px-3 py-2 md:hidden">
                 <p className="font-label text-label-md text-on-surface">{user.name}</p>
                 <p className="text-body-sm text-text-secondary">{user.role}</p>
               </div>
-              <div className="px-3 py-2 flex items-center justify-between md:hidden">
+              <div className="px-3 py-2 flex items-center justify-between gap-2 md:hidden">
                 <span className="text-body-sm text-text-secondary">Theme</span>
                 <ThemeSwitch />
               </div>
