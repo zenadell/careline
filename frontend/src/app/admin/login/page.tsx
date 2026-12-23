@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { AuthFrame, AuthSkeleton } from "@/components/auth/AuthFrame";
+import { FormSkeleton } from "@/components/auth/AuthField";
+import { AuthSplit } from "@/components/auth/AuthSplit";
 import { StaffLogin } from "@/components/auth/StaffLogin";
+import { Icon } from "@/components/ui/Icon";
 import { safeNext } from "@/lib/safeNext";
 
 export const metadata = { title: "Sign in — CareLine Admin" };
@@ -22,20 +24,27 @@ async function LoginForm({ searchParams }: { searchParams: PageProps<"/admin/log
 
 export default function AdminLoginPage({ searchParams }: PageProps<"/admin/login">) {
   return (
-    <AuthFrame
+    <AuthSplit
+      scene="admin"
       badge="Admin"
+      title="Welcome back"
+      subtitle="Platform admins always use 2-step sign-in"
+      alternatives={[
+        { href: "/login", label: "Hospital staff", icon: <Icon name="local_hospital" size={20} /> },
+        { href: "/mother/login", label: "Mother", icon: <i className="bi bi-heart-pulse-fill" aria-hidden="true" /> },
+      ]}
       footer={
         <p>
-          Working at a facility?{" "}
-          <Link href="/login" className="text-primary font-semibold hover:underline">
-            Staff sign in
+          Not an admin?{" "}
+          <Link href="/" className="font-semibold text-primary underline-offset-4 hover:underline">
+            Choose your portal
           </Link>
         </p>
       }
     >
-      <Suspense fallback={<AuthSkeleton />}>
+      <Suspense fallback={<FormSkeleton />}>
         <LoginForm searchParams={searchParams} />
       </Suspense>
-    </AuthFrame>
+    </AuthSplit>
   );
 }

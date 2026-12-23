@@ -106,6 +106,17 @@ Priority: **P1** = a screen is empty or a button can't work. **P2** = the screen
 
 ---
 
+## New request
+
+### 12. Password reset (P2)
+**Screens:** Staff and admin sign-in (`/login`, `/admin/login`), Team & Settings.
+**Now:** a forgotten password can't be reset. The "Forgot password?" link on the sign-in page only explains this and points to the facility admin or the CareLine team.
+**Later, either of:**
+- `POST /api/v1/hospital/staff/{user_id}/reset-password` (hospital_admin only) → `{ "temporary_password" }`, with `must_change_password` set, like a new invite; and the same for platform admins at `/admin/users/{id}/reset-password`.
+- Or a self-service email flow: `POST /auth/password/forgot {email}` and `POST /auth/password/reset {token, new_password}`.
+
+---
+
 ## Notes for local development
 
 - The frontend proxies `/api/*` to `CARELINE_API_URL` (default `http://127.0.0.1:8000`), so cookies are same-origin and CORS isn't needed.

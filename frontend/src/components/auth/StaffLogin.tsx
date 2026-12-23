@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { Icon } from "@/components/ui/Icon";
-import { button, field } from "@/components/ui/button";
+import { AuthButton, AuthField } from "./AuthField";
 import { call } from "@/lib/api/client-http";
 import { changePassword, mfaEnable, mfaSetup, verifyMfa } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
@@ -25,11 +25,6 @@ function MfaQr({ uri }: { uri: string }) {
     </div>
   );
 }
-
-const COPY = {
-  hospital: { title: "Staff sign in", lead: "For nurses, midwives, doctors and facility admins." },
-  admin: { title: "Platform admin sign in", lead: "For CareLine operators. Two-step sign-in is always required." },
-};
 
 /**
  * Staff sign-in: email + password, then (first time, admins) setting up an authenticator app,
@@ -73,34 +68,35 @@ export function StaffLogin({
     }
   };
 
-  const label = "font-label text-label-md text-on-surface";
-
   return (
-    <div className="w-full max-w-sm cl-card p-6 flex flex-col gap-gutter-md">
-      <header className="flex flex-col gap-1">
-        <h1 className="font-headline text-headline-md text-on-surface">
-          {step === "credentials" ? COPY[portal].title : step === "setup" ? "Set up 2-step sign-in" : step === "mfa" ? "Enter your code" : "Choose a new password"}
-        </h1>
-        <p className="text-body-sm text-text-secondary">
-          {step === "credentials"
-            ? COPY[portal].lead
-            : step === "setup"
-              ? "Scan this with Google Authenticator, Microsoft Authenticator or similar, then type the 6-digit code it shows."
-              : step === "mfa"
-              ? "Open your authenticator app and type the 6-digit code for CareLine."
-              : "Your password must be changed before you continue."}
-        </p>
-      </header>
+    <div className="w-full flex flex-col gap-5">
+      {step !== "credentials" && (
+        <header className="flex items-start gap-3 rounded-2xl bg-soft-blush/60 p-3.5">
+          <span className="w-10 h-10 rounded-xl bg-primary text-on-primary flex items-center justify-center shrink-0">
+            <Icon name={step === "setup" ? "qr_code_2" : step === "mfa" ? "pin" : "password"} size={20} />
+          </span>
+          <span>
+            <span className="block font-label text-label-lg text-on-surface">{step === "setup" ? "Set up 2-step sign-in" : step === "mfa" ? "Enter your code" : "Choose a new password"}</span>
+            <span className="block text-body-sm text-text-secondary">
+              {step === "setup"
+                ? "Scan this with Google Authenticator, Microsoft Authenticator or similar, then type the 6-digit code it shows."
+                : step === "mfa"
+                  ? "Open your authenticator app and type the 6-digit code for CareLine."
+                  : "Your password must be changed before you continue."}
+            </span>
+          </span>
+        </header>
+      )}
 
       {(error || (reason && step === "credentials")) && (
-        <p role="alert" className={`p-3 rounded-xl text-body-sm ${error ? "bg-critical-container text-on-critical-container" : "bg-soft-blush text-on-soft-blush"}`}>
+        <p role="alert" className={`p-3 rounded-2xl text-body-sm ${error ? "bg-critical-container text-on-critical-container" : "bg-soft-blush text-on-soft-blush"}`}>
           {error ?? reason}
         </p>
       )}
 
       {step === "credentials" && (
         <form
-          className="flex flex-col gap-gutter-md"
+          className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
@@ -119,24 +115,25 @@ export function StaffLogin({
             });
           }}
         >
-          <label className="flex flex-col gap-1">
-            <span className={label}>Work email</span>
-            <input name="email" type="email" required autoComplete="username" autoFocus className={field} />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className={label}>Password</span>
-            <input name="password" type="password" required autoComplete="current-password" className={field} />
-          </label>
-          <button type="submit" disabled={busy} className={`${button.primary} w-full py-2.5`}>
-            <Icon name="login" size={18} />
-            {busy ? "Signing in…" : "Sign in"}
-          </button>
+          <AuthField name="email" type="email" label="Work email" required autoComplete="username" autoFocus />
+          <div className="flex flex-col gap-2">
+            <AuthField name="password" type="password" label="Password" required autoComplete="current-password" />
+            <details className="self-end text-right group">
+              <summary className="list-none cursor-pointer text-body-sm text-text-secondary hover:text-primary [&::-webkit-details-marker]:hidden">Forgot password?</summary>
+              <p className="mt-1 max-w-64 text-body-sm text-text-secondary">
+                Password reset isn&apos;t available in the app yet. {portal === "admin" ? "Contact the CareLine team." : "Ask your facility admin or the CareLine team for help."} If you were locked out after wrong tries, a CareLine admin can unlock you.
+              </p>
+            </details>
+          </div>
+          <AuthButton busy={busy} icon="login">
+            {busy ? "Signing in…" : "Login"}
+          </AuthButton>
         </form>
       )}
 
       {step === "setup" && setup && (
         <form
-          className="flex flex-col gap-gutter-md"
+          className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
             const code = String(new FormData(e.currentTarget).get("code")).replace(/\D/g, "");
@@ -148,24 +145,20 @@ export function StaffLogin({
           }}
         >
           <MfaQr uri={setup.otpauth_uri} />
-          <details className="rounded-xl bg-surface-subtle px-3 py-2 text-body-sm text-text-secondary">
+          <details className="rounded-2xl bg-surface-subtle px-3 py-2 text-body-sm text-text-secondary">
             <summary className="cursor-pointer font-label text-label-md text-on-surface">Can&apos;t scan? Type this key instead</summary>
             <code className="mt-1 block break-all font-mono text-mono-sm text-on-surface select-all">{setup.secret}</code>
           </details>
-          <label className="flex flex-col gap-1">
-            <span className={label}>6-digit code</span>
-            <input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required autoFocus className={`${field} font-mono tracking-[0.4em] text-center`} />
-          </label>
-          <button type="submit" disabled={busy} className={`${button.primary} w-full py-2.5`}>
-            <Icon name="verified_user" size={18} />
+          <AuthField name="code" label="6-digit code" code inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required autoFocus />
+          <AuthButton busy={busy} icon="verified_user">
             {busy ? "Checking…" : "Turn on and continue"}
-          </button>
+          </AuthButton>
         </form>
       )}
 
       {step === "mfa" && (
         <form
-          className="flex flex-col gap-gutter-md"
+          className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
             const code = String(new FormData(e.currentTarget).get("code")).replace(/\D/g, "");
@@ -176,19 +169,16 @@ export function StaffLogin({
             });
           }}
         >
-          <label className="flex flex-col gap-1">
-            <span className={label}>6-digit code</span>
-            <input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required autoFocus className={`${field} font-mono tracking-[0.4em] text-center`} />
-          </label>
-          <button type="submit" disabled={busy} className={`${button.primary} w-full py-2.5`}>
+          <AuthField name="code" label="6-digit code" code inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required autoFocus />
+          <AuthButton busy={busy} icon="arrow_forward">
             {busy ? "Checking…" : "Continue"}
-          </button>
+          </AuthButton>
         </form>
       )}
 
       {step === "password" && (
         <form
-          className="flex flex-col gap-gutter-md"
+          className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
@@ -205,23 +195,13 @@ export function StaffLogin({
           }}
         >
           {!currentPw && (
-            <label className="flex flex-col gap-1">
-              <span className={label}>Current (temporary) password</span>
-              <input name="current" type="password" required autoComplete="current-password" className={field} />
-            </label>
+            <AuthField name="current" type="password" label="Current (temporary) password" required autoComplete="current-password" />
           )}
-          <label className="flex flex-col gap-1">
-            <span className={label}>New password</span>
-            <input name="new" type="password" required minLength={12} autoComplete="new-password" className={field} />
-            <span className="text-body-sm text-text-secondary">At least 12 characters, with 3 of: lowercase, uppercase, number, symbol.</span>
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className={label}>Type it again</span>
-            <input name="confirm" type="password" required minLength={12} autoComplete="new-password" className={field} />
-          </label>
-          <button type="submit" disabled={busy} className={`${button.primary} w-full py-2.5`}>
+          <AuthField name="new" type="password" label="New password" required minLength={12} autoComplete="new-password" hint="At least 12 characters, with 3 of: lowercase, uppercase, number, symbol." />
+          <AuthField name="confirm" type="password" label="Type it again" required minLength={12} autoComplete="new-password" />
+          <AuthButton busy={busy} icon="check">
             {busy ? "Saving…" : "Save and continue"}
-          </button>
+          </AuthButton>
         </form>
       )}
     </div>
