@@ -302,6 +302,14 @@ class ContactIn(Strict):
         return _phone(v)
 
 
+class RingIn(Strict):
+    """What a browser gives out when its owner allows notifications (PushSubscription)."""
+    endpoint: str = Field(min_length=12, max_length=1000)
+    p256dh: str = Field(min_length=80, max_length=100)
+    auth: str = Field(min_length=20, max_length=40)
+    show: bool = False  # they have just said yes: one notification proves that it works
+
+
 class FamilyJoinIn(Strict):
     token: str = Field(min_length=20, max_length=100)
 

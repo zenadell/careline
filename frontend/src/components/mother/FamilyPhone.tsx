@@ -7,6 +7,8 @@ import type { BLastFamilyCall } from "@/lib/api/backend";
 import { ActiveCall } from "./ActiveCall";
 import { DeclineCall } from "./DeclineCall";
 import { AnswerIcon, IncomingCall } from "./IncomingCall";
+import { clearNotifications } from "./closedRing";
+import { RingWhenClosed } from "./RingWhenClosed";
 import { onTime, readyToRing } from "./ringing";
 import { openFresh } from "@/lib/openFresh";
 
@@ -21,6 +23,7 @@ export function FamilyPhone({ name, people }: { name: string; people: { name: st
   }, []);
 
   useEffect(readyToRing, []);
+  useEffect(() => void clearNotifications().catch(() => {}), [about]);
   useEffect(() => {
     if (talking) return;
     let live = true;
@@ -71,6 +74,7 @@ export function FamilyPhone({ name, people }: { name: string; people: { name: st
         </p>
       </div>
       {last && <SheNeedsYou last={last} />}
+      <RingWhenClosed portal="family" />
       <ul className="w-full max-w-md flex flex-col gap-2">
         {people.map((p) => (
           <li key={p.name + p.clinic} className="flex items-center gap-3 p-gutter-md rounded-[24px] bg-surface-card cl-soft-shadow border border-outline-variant/60 text-left">

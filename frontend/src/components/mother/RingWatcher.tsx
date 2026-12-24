@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { ringingCall } from "@/lib/api/actions";
+import { clearNotifications } from "./closedRing";
 import { onTime, readyToRing } from "./ringing";
 
 /**
@@ -13,6 +14,7 @@ export function RingWatcher() {
   const router = useRouter();
   const onCallScreen = usePathname() === "/mother/call/incoming";
   useEffect(readyToRing, []);
+  useEffect(() => void clearNotifications().catch(() => {}), [onCallScreen]);
   useEffect(() => {
     let live = true;
     const check = async () => {

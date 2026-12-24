@@ -11,7 +11,7 @@ from sqlalchemy import select, text
 
 from ..db import TenantContext, transaction
 from ..models import Call, EmergencyContact, FollowUp, Patient
-from . import audit, call_settings, clinical, nurse_calls, voice_line
+from . import audit, call_settings, clinical, nurse_calls, push, voice_line
 from .consent import latest_consent
 from .telephony import get_telephony
 
@@ -89,6 +89,8 @@ async def run_once(limit: int = 20) -> int:
                                details={"call_type": call_type, "provider": telephony.name})
         try:
             await telephony.place_call(call_id, call_type)
+            if telephony.name == "simulated":  # it rings on a page, which may be closed
+                push.ring(call_id, hospital_id)
             placed += 1
         except Exception as e:  # mark failed, never crash the loop
             log.exception("placing call %s failed", call_id)

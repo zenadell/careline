@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import TenantContext, after_commit, transaction
 from ..models import Call, Hospital
-from . import audit, call_settings, clinical, voice_line, webcall
+from . import audit, call_settings, clinical, push, voice_line, webcall
 
 log = logging.getLogger("careline.nurse_calls")
 
@@ -58,6 +58,11 @@ async def ring_clinic(db: AsyncSession, call: Call) -> dict:
 async def ring_her(db: AsyncSession, call: Call) -> dict:
     """The nurse's pass. She waits on the line until the patient picks up."""
     _follow(db, call)
+    call_id, hospital_id = call.id, call.hospital_id
+
+    async def also_a_closed_page() -> None:
+        push.ring(call_id, hospital_id, HER_PHONE_RINGS_FOR)
+    after_commit(db, also_a_closed_page)
     return webcall.talk_pass(str(call.id), webcall.NURSE) | {"rings_for": HER_PHONE_RINGS_FOR}
 
 

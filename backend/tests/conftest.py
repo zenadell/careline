@@ -76,6 +76,12 @@ class Client:
     async def post(self, url, json=None, csrf=True, **kw):
         return await self.http.post(url, json=json, headers=self._headers(url) if csrf else {}, **kw)
 
+    async def put(self, url, json=None, csrf=True, **kw):
+        return await self.http.put(url, json=json, headers=self._headers(url) if csrf else {}, **kw)
+
+    async def delete(self, url, **kw):
+        return await self.http.delete(url, headers=self._headers(url), **kw)
+
     async def patch(self, url, json=None, **kw):
         return await self.http.patch(url, json=json, headers=self._headers(url), **kw)
 

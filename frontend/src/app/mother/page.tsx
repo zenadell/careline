@@ -7,6 +7,7 @@ import { InviteFamily } from "@/components/mother/InviteFamily";
 import { KickCounter } from "@/components/mother/KickCounter";
 import { Content, IconBadge, MobileFrame, SoftCard } from "@/components/mother/MobileFrame";
 import { ProgressRing } from "@/components/mother/ProgressRing";
+import { RingWhenClosed } from "@/components/mother/RingWhenClosed";
 import { TellPregnancy } from "@/components/mother/TellPregnancy";
 import { getMotherHome, getMotherSupport } from "@/lib/api";
 import { aFruit, babyWeekFor } from "@/lib/content/babyWeeks";
@@ -43,6 +44,7 @@ export default async function MotherHomePage() {
           <HelpNow />
         </Reveal>
 
+        <RingWhenClosed portal="mother" quietWhenOn />
         {h.stage === "unknown" && <TellPregnancy />}
         {h.contact && !h.contact.joined && <InviteFamily firstName={h.contact.firstName} joined={false} me={h.firstName} />}
         {h.stage === "born" && (

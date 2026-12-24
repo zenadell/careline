@@ -28,9 +28,9 @@ from ..models import (
     User,
 )
 from ..rules.pregnancy import gestational_weeks
-from ..schemas import CallbackRequestIn, MotherProfileIn, OtpRequestIn, OtpVerifyIn, PhonePositionIn, PregnancyIn, SignUpIn
+from ..schemas import CallbackRequestIn, MotherProfileIn, OtpRequestIn, OtpVerifyIn, PhonePositionIn, PregnancyIn, RingIn, SignUpIn
 from ..security import Principal, clear_session_cookies, client_ip, limiter, mother
-from ..services import audit, call_settings, enrol, invite, nurse_calls, sign_in, webcall
+from ..services import audit, call_settings, enrol, invite, nurse_calls, push, sign_in, webcall
 from ..services import help as getting_help
 from ..services.appointments import LAGOS, hhmm
 from ..services.clinical import patient_facing_summary
@@ -73,6 +73,25 @@ async def sign_up(body: SignUpIn, request: Request, response: Response, db: Asyn
 async def logout(response: Response, p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, scope="function")):
     (await db.get(Session, p.session_id)).revoked_at = datetime.now(timezone.utc)
     clear_session_cookies(response, portal="mother")
+    return {"ok": True}
+
+
+@router.get("/ring")
+async def ring_key(p: Principal = Depends(mother)):
+    """The key a browser needs before it lets us ring it while the page is closed."""
+    return {"key": push.public_key()}
+
+
+@router.put("/ring")
+async def ring_this_phone(body: RingIn, p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, scope="function")):
+    limiter.check(f"ring:{p.session_id}", 60, 3600)
+    await push.remember(db, p.session_id, body)
+    return {"ok": True}
+
+
+@router.delete("/ring")
+async def do_not_ring(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, scope="function")):
+    await push.forget(db, p.session_id)
     return {"ok": True}
 
 

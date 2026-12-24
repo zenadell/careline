@@ -13,9 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import at_hospital, get_db
 from ..models import Alert, Call, EmergencyContact, FollowUp, Hospital, Patient, Session
-from ..schemas import FamilyJoinIn, OtpRequestIn, OtpVerifyIn
-from ..security import Principal, clear_session_cookies, family
-from ..services import invite, sign_in, webcall
+from ..schemas import FamilyJoinIn, OtpRequestIn, OtpVerifyIn, RingIn
+from ..security import Principal, clear_session_cookies, family, limiter
+from ..services import invite, push, sign_in, webcall
 from ..services.clinical import in_plain_words, what_she_said
 
 router = APIRouter(prefix="/api/v1/family", tags=["family"])
@@ -43,6 +43,25 @@ async def join(body: FamilyJoinIn, request: Request, response: Response, db: Asy
 async def logout(response: Response, p: Principal = Depends(family), db: AsyncSession = Depends(get_db, scope="function")):
     (await db.get(Session, p.session_id)).revoked_at = datetime.now(timezone.utc)
     clear_session_cookies(response, portal="family")
+    return {"ok": True}
+
+
+@router.get("/ring")
+async def ring_key(p: Principal = Depends(family)):
+    """The key a browser needs before it lets us ring it while the page is closed."""
+    return {"key": push.public_key()}
+
+
+@router.put("/ring")
+async def ring_this_phone(body: RingIn, p: Principal = Depends(family), db: AsyncSession = Depends(get_db, scope="function")):
+    limiter.check(f"ring:{p.session_id}", 60, 3600)
+    await push.remember(db, p.session_id, body)
+    return {"ok": True}
+
+
+@router.delete("/ring")
+async def do_not_ring(p: Principal = Depends(family), db: AsyncSession = Depends(get_db, scope="function")):
+    await push.forget(db, p.session_id)
     return {"ok": True}
 
 

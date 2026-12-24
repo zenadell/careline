@@ -155,6 +155,7 @@ class Session(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ip: Mapped[str] = mapped_column(String(64), default="")
     user_agent: Mapped[str] = mapped_column(String(300), default="")
+    push_to: Mapped[str | None] = mapped_column(EncryptedText("sessions.push_to"))  # where this phone is rung while the page is closed
 
 
 class MotherOtp(Base):

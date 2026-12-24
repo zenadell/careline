@@ -81,6 +81,10 @@ export const ringingCall = (portal: PhonePortal) => call<{ ringing: boolean; nur
 export const answerCall = (portal: PhonePortal) => call<CallPass>("POST", `/${portal}/call/answer`);
 export const declineCall = (portal: PhonePortal) => call<{ ok: true }>("POST", `/${portal}/call/decline`);
 
+/** Ringing this phone while the page is closed (components/mother/closedRing.ts). */
+export const ringKey = (portal: PhonePortal) => call<{ key: string }>("GET", `/${portal}/ring`);
+export const ringThisPhone = (portal: PhonePortal, phone: { endpoint: string; p256dh: string; auth: string; show: boolean }) => call<{ ok: true }>("PUT", `/${portal}/ring`, phone);
+
 /* ---------- The clinic's own phone ---------- */
 
 export const callsAtTheClinic = (canTalk: boolean) => call<{ ringing: BRinging[] }>("GET", `/hospital/phone?can_talk=${canTalk}`);

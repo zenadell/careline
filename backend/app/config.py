@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     twilio_auth_token: str = ""
     twilio_verify_sid: str = ""
     twilio_from: str = ""
+    # The address of the website. The push services that ring a closed page want to know who is sending.
+    site_url: str = "https://localhost"
     # The number mothers can call. Shown in the mother portal once it is set.
     phone_number: str = ""
 
