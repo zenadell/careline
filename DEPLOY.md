@@ -18,8 +18,8 @@ Four parts. Only the website can be reached from the internet.
 3. `backend`: all lines of `backend/.env.live` as variables, then upload the folder `backend/`. No public address.
 4. `website`: the variable `CARELINE_API_URL=http://backend.railway.internal:8000` **before** the upload (it is built in), then upload
    the folder `frontend/`, then make a public address for it.
-5. Open the address. The demo nurse signs in with `CARELINE_DEMO_PASSWORD` from `.env.live`; Amaka signs in with the code from her
-   patient page. For yourself: `python -m app.cli create-admin --email … --name …` in the backend's shell.
+5. Open the address. The demo nurse signs in with `CARELINE_DEMO_PASSWORD` from `.env.live`; Amaka signs in with
+   `CARELINE_DEMO_CODE` from the same file. For yourself: `python -m app.cli create-admin --email … --name …` in the backend's shell.
 
 Live since 24 December 2026: https://website-production-c69b4d8d.up.railway.app (Railway project `careline`, Amsterdam).
 
@@ -39,12 +39,17 @@ Set a secret with `railway variable set NAME --stdin --service backend`, so that
 
 `CARELINE_ENV=prod` refuses to start with a development key, a test console, plain-text call logs or cookies without https.
 
-## SMS codes (optional)
+## SMS codes (needed for real mothers)
 
-Twilio > Verify gives three values: Account SID, Auth Token, and the Verify Service SID (`VA…`). No phone number has to be
-bought for it. In Verify > Settings > Geo permissions the country (Nigeria) must be allowed for SMS. A free trial sends only to numbers that
-are verified there; the number used to sign up is verified already. To send to every patient the account must be upgraded and Twilio must approve its customer profile. Without SMS the
-clinic gives the code.
+A mother makes her account and signs in with a code sent to her phone. Twilio Verify sends it, and three values connect it: Account SID,
+Auth Token, and the Verify Service SID (`VA…`). No phone number has to be bought for it.
+
+- **Free trial:** use the ready-made service on the page "Try out Verify". 40 codes, and only to numbers confirmed at Twilio
+  (the number used to sign up is confirmed already). Good enough to show it on a real phone.
+- **For everybody:** the account must be upgraded. Then allow only Nigeria in Verify > Settings > Geo permissions.
+
+`CARELINE_SMS_CODES_PER_DAY` (200) stops sending when somebody tries to run up the bill. The made-up demo numbers
+(+234 800 000 0xxx) never get an SMS: they open with `CARELINE_DEMO_CODE`.
 
 ## A phone line (optional)
 

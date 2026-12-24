@@ -52,7 +52,10 @@ export function PatientDirectory({
       const text = `${p.name} ${p.ref}`.toLowerCase();
       return (!q || text.includes(q)) && matchesStatus(p, status);
     });
-    return [...list].sort((a, b) => (sort === "name" ? a.name.localeCompare(b.name) : a.nextFollowUpAt.localeCompare(b.nextFollowUpAt)));
+    return [...list].sort((a, b) => sort === "name"
+        ? a.name.localeCompare(b.name)
+        : Number(b.noPregnancy ?? 0) - Number(a.noPregnancy ?? 0) || a.nextFollowUpAt.localeCompare(b.nextFollowUpAt), // new mothers first: they have no calls planned yet
+    );
   }, [patients, query, status, sort]);
 
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -129,6 +132,7 @@ export function PatientDirectory({
                     <Link href={`/patients/${p.id}`} className="font-label text-label-lg text-primary hover:underline">
                       {p.name}
                     </Link>
+                    {p.selfRegistered && <span className="block text-body-sm text-text-secondary">{p.noPregnancy ? "New: signed up herself, no due date yet" : "Signed up herself"}</span>}
                   </td>
                   <td className="px-gutter-md py-3.5 font-mono text-mono-md text-text-secondary tabular-nums">{p.ref}</td>
                   <td className="px-gutter-md py-3.5 font-mono text-mono-md text-on-surface tabular-nums whitespace-nowrap">{p.phone}</td>

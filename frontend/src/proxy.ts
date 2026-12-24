@@ -27,7 +27,7 @@ export const config = {
     "/reports/:path*",
     "/settings/:path*",
     "/mother",
-    "/mother/((?!login).*)",
+    "/mother/((?!login|signup).*)",
     "/family",
     "/admin",
     "/admin/((?!login).*)",

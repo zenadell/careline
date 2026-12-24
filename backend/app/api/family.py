@@ -1,7 +1,7 @@
 """The screen of the person CareLine rings when a patient needs help: her husband, sister or neighbour.
 
-While there is no phone line, the call to the family is answered here. They sign in with their own number and the code the
-clinic gave them. They see who they are the contact of, and nothing of her file."""
+While there is no phone line, the call to the family is answered here. They sign in with their own number and the code
+that comes to it by SMS. They see who they are the contact of, and nothing of her file."""
 
 from __future__ import annotations
 
@@ -24,13 +24,12 @@ KIND = "family_alert"
 
 @router.post("/otp/request", status_code=202)
 async def request_code(body: OtpRequestIn, request: Request, db: AsyncSession = Depends(get_db, scope="function")):
-    return await sign_in.ask(db, request, "family", body.phone)
+    return await sign_in.ask(db, request, body.phone)
 
 
 @router.post("/otp/verify")
 async def verify_code(body: OtpVerifyIn, request: Request, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
-    await sign_in.check(db, request, response, "family", body.phone, body.code)
-    return {"ok": True}
+    return await sign_in.check(db, request, response, "family", body.phone, body.code)
 
 
 @router.post("/logout")

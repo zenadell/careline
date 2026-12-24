@@ -45,13 +45,13 @@ from ..schemas import (
     PatientRegisterIn,
     PatientUpdateIn,
     ResolveIn,
-    SignInCodeIn,
+    PregnancyIn,
     StaffIn,
     StaffUpdateIn,
 )
 from ..security import ROLE_PERMISSIONS, Principal, client_ip, hospital_user, new_password, require, reset_password
 from ..services import appointments as visits
-from ..services import audit, call_settings, case_report, clinical, reports, scheduler, sign_in, sms, voice_line
+from ..services import audit, call_settings, case_report, clinical, enrol, reports, scheduler, voice_line
 from ..services import help as getting_help
 from ..services.consent import latest_consent
 from ..services.telephony import on_her_screen
@@ -59,7 +59,6 @@ from ..services.telephony import on_her_screen
 router = APIRouter(prefix="/api/v1/hospital", tags=["hospital"])
 
 LAGOS = visits.LAGOS
-PNC_DAYS = [1, 3, 10, 42]  # 24 h, day 3, days 7-14, week 6 (WHO postnatal contacts)
 
 
 def _today() -> date:
@@ -204,7 +203,7 @@ def _area(address: str | None) -> str | None:
 def _patient_row(pt: Patient, lmp: date | None, edd: date | None, pg_status: str | None) -> dict:
     row = {"id": str(pt.id), "hospital_number": pt.hospital_number, "full_name": pt.full_name,
            "phone": mask_phone(pt.phone), "language": pt.language, "status": pt.status,
-           "age": preg.age_on(pt.date_of_birth, _today()), "area": _area(pt.address),
+           "age": preg.age_on(pt.date_of_birth, _today()), "area": _area(pt.address), "self_registered": pt.self_registered,
            "assigned_to": str(pt.assigned_to) if pt.assigned_to else None}
     if lmp:
         row |= {"edd": edd.isoformat(), "pregnancy_status": pg_status,
@@ -255,14 +254,6 @@ async def register_patient(body: PatientRegisterIn, request: Request,
                  assigned_to=body.assigned_to, created_by=p.user_id)
     db.add(pt)
     await db.flush()
-    pg = Pregnancy(hospital_id=p.hospital_id, patient_id=pt.id, lmp=body.lmp, edd=preg.edd_from_lmp(body.lmp),
-                   gravida=body.gravida, parity=body.parity)
-    db.add(pg)
-    await db.flush()
-    appts = [Appointment(hospital_id=p.hospital_id, patient_id=pt.id, pregnancy_id=pg.id, kind="anc",
-                         contact_number=n, gestational_week=wk, scheduled_for=d)
-             for n, wk, d in preg.anc_schedule(body.lmp, today)]
-    db.add_all(appts)
     c = body.consent
     for ctype, granted in [("data_processing", c.data_processing), ("automated_calls", c.automated_calls),
                            ("sms", c.sms), ("call_recording", c.call_recording)]:
@@ -273,22 +264,8 @@ async def register_patient(body: PatientRegisterIn, request: Request,
         db.add(EmergencyContact(hospital_id=p.hospital_id, patient_id=pt.id, name=ec.name,
                                 relationship=ec.relationship, phone=ec.phone, phone_index=phone_index(ec.phone),
                                 language=ec.language))
-    scheduled = 0
-    if body.auto_schedule_checkins and c.automated_calls:
-        # One check-in in 2 days' time, then one 2 days before each later visit.
-        await db.flush()
-        at = await visits.checkin_time(db, p.hospital_id)
-        first = today + timedelta(days=2)
-        plan = [(first, None)] + [(a.scheduled_for - timedelta(days=2), a.id) for a in appts
-                                  if a.scheduled_for - timedelta(days=2) >= first]
-        if len(plan) > 1 and plan[1][0] == first:
-            plan.pop(0)  # that visit's own reminder already falls on the first day
-        for day, appt_id in plan:
-            db.add(FollowUp(hospital_id=p.hospital_id, patient_id=pt.id, call_type="checkin",
-                            scheduled_at=datetime.combine(day, at, LAGOS), appointment_id=appt_id,
-                            reason="Routine antenatal check-in", assigned_to=body.assigned_to, created_by=p.user_id))
-            scheduled += 1
-    await db.flush()
+    pg, scheduled = await enrol.start(db, pt, body.lmp, by=p.user_id, gravida=body.gravida, parity=body.parity,
+                                      checkins=body.auto_schedule_checkins and c.automated_calls)
     await _audit(db, p, request, "patient.registered", "patient", pt.id, follow_ups=scheduled)
     return {"id": str(pt.id), "edd": pg.edd.isoformat(),
             "gestational_weeks": preg.gestational_weeks(body.lmp, today), "follow_ups_scheduled": scheduled}
@@ -327,14 +304,14 @@ async def get_patient(patient_id: uuid.UUID, request: Request, p: Principal = De
         "patient": {"id": str(pt.id), "hospital_number": pt.hospital_number, "full_name": pt.full_name,
                     "phone": pt.phone, "date_of_birth": pt.date_of_birth, "language": pt.language,
                     "address": pt.address, "landmark": pt.landmark, "status": pt.status,
-                    "phone_checked_at": pt.phone_checked_at, "code_by_sms": sms.sends_code_to(pt.phone),
+                    "phone_checked_at": pt.phone_checked_at, "self_registered": pt.self_registered,
                     "assigned_to": str(pt.assigned_to) if pt.assigned_to else None},
         "pregnancies": [{"id": str(g.id), "lmp": g.lmp, "edd": g.edd, "status": g.status, "gravida": g.gravida,
                          "parity": g.parity, "delivery_date": g.delivery_date,
                          "gestational_weeks": preg.gestational_weeks(g.lmp, _today()) if g.status == "active" else None}
                         for g in pgs],
         "emergency_contacts": [{"name": c.name, "relationship": c.relationship, "phone": c.phone,
-                                "language": c.language, "code_by_sms": sms.sends_code_to(c.phone)} for c in contacts],
+                                "language": c.language} for c in contacts],
         "no_phone_line": on_her_screen(pt.phone),  # their calls are answered on /mother and /family
         "consent": current_consent,
         "appointments": [{"id": str(a.id), "kind": a.kind, "contact_number": a.contact_number,
@@ -359,20 +336,14 @@ async def phone_checked(patient_id: uuid.UUID, request: Request, p: Principal = 
     return {"phone_checked_at": pt.phone_checked_at}
 
 
-@router.post("/patients/{patient_id}/sign-in-code")
-async def sign_in_code(patient_id: uuid.UUID, body: SignInCodeIn, request: Request,
-                       p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db, scope="function")):
-    """A code for her, or for her emergency contact, to sign in on their own phone. Shown to the nurse once."""
+@router.post("/patients/{patient_id}/pregnancy", status_code=201)
+async def tell_pregnancy(patient_id: uuid.UUID, body: PregnancyIn, request: Request,
+                         p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db, scope="function")):
+    """For a mother who made her own account and has not said yet how far she is."""
     pt = await _patient_or_404(db, patient_id)
-    name, phone, page = pt.full_name, pt.phone, "/mother"
-    if body.who == "contact":
-        ec = (await db.execute(select(EmergencyContact).where(EmergencyContact.patient_id == pt.id))).scalars().first()
-        if ec is None:
-            raise HTTPException(409, "She has no emergency contact yet")
-        name, phone, page = ec.name, ec.phone, "/family"
-    code = await sign_in.give_code(db, phone)
-    await _audit(db, p, request, "patient.sign_in_code_given", "patient", pt.id, who=body.who)
-    return {"name": name, "phone": phone, "code": code, "page": page}
+    pg = await enrol.tell(db, pt, body, by=p.user_id)
+    await _audit(db, p, request, "pregnancy.recorded", "patient", pt.id, kind=body.kind)
+    return {"edd": pg.edd, "status": pg.status}
 
 
 @router.patch("/patients/{patient_id}")
@@ -429,26 +400,7 @@ async def record_delivery(patient_id: uuid.UUID, body: DeliveryIn, request: Requ
                            .order_by(Pregnancy.created_at.desc()))).scalars().first()
     if pg is None:
         raise HTTPException(409, "No active pregnancy")
-    pg.status, pg.delivery_date = "delivered", body.delivery_date
-    for a in (await db.execute(select(Appointment).where(Appointment.pregnancy_id == pg.id, Appointment.kind == "anc",
-                                                         Appointment.status == "scheduled"))).scalars():
-        a.status = "cancelled"
-    for fu in (await db.execute(select(FollowUp).where(FollowUp.patient_id == pt.id, FollowUp.status == "scheduled",
-                                                       FollowUp.call_type == "checkin"))).scalars():
-        fu.status, fu.last_error = "cancelled", "delivered"
-    calls_ok = await latest_consent(db, pt.id, "automated_calls")
-    at = await visits.checkin_time(db, p.hospital_id)
-    for i, days in enumerate(PNC_DAYS, start=1):
-        d = body.delivery_date + timedelta(days=days)
-        if d >= _today():
-            visit = Appointment(hospital_id=p.hospital_id, patient_id=pt.id, pregnancy_id=pg.id, kind="pnc",
-                                contact_number=i, scheduled_for=d)
-            db.add(visit)
-            if calls_ok:
-                await db.flush()
-                db.add(FollowUp(hospital_id=p.hospital_id, patient_id=pt.id, call_type="checkin",
-                                scheduled_at=datetime.combine(d, at, LAGOS), reason="Postnatal check-in",
-                                appointment_id=visit.id, assigned_to=pt.assigned_to, created_by=p.user_id))
+    await enrol.born(db, pt, pg, body.delivery_date, by=p.user_id)
     await _audit(db, p, request, "pregnancy.delivered", "patient", pt.id)
     return {"ok": True}
 

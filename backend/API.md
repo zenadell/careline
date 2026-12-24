@@ -71,9 +71,12 @@ alert), `denied`, `not_asked`, `to_do` (the nurse's next steps, from what has re
 [{at, status, summary, words, phone}]`, `goes_to`, `location`, `alert_id`. For a call to her family it is the report of **her** call.
 `GET /alerts/{id}` has `to_do`, `why` and `not_asked` too.
 
-**Her phone and her sign-in:** `POST /patients/{id}/phone-checked` (the nurse rang the number and her phone rang;
-`phone_checked_at` on the patient, cleared when the number changes) and `POST /patients/{id}/sign-in-code
-{who: "patient" | "contact"}` → `{name, phone, code, page}`, shown once: the code for her or for her husband. No SMS needed.
+**Her phone:** `phone_checked_at` on the patient is set when she signs in with an SMS code, or by
+`POST /patients/{id}/phone-checked` (the nurse rang the number and her phone rang). It is cleared when the number changes.
+The clinic never sees or gives a sign-in code.
+
+**A mother who made her own account:** `self_registered` in the list and in the detail. She may have no pregnancy yet:
+`POST /patients/{id}/pregnancy {kind: "due" | "period" | "born", day}` adds it and plans her visits and calls (409 if there is one).
 
 **Getting her to a hospital:** a red alert also carries `can_go` (can she come by herself: true, false or null = not known
 yet), `family` (`""`, `waiting`, `calling`, `coming`, `cannot`, `not_reached`, or `hospital` when the nearer hospital has
@@ -111,7 +114,18 @@ Facility sign-up (public): `POST /api/v1/hospitals/register` creates a *pending*
 
 ## Mother portal: `/api/v1/mother/...` (optional)
 
-`POST /otp/request {phone}` (always 202, whether or not the number exists; `by_sms` says if a code was sent, otherwise she uses the one her clinic gave her; `dev_code` is only in the answer outside production, for a demo number), `POST /otp/verify {phone, code}`,
+**Signing in and signing up** use the same code, sent to her own phone by SMS (Twilio Verify makes, sends and checks it):
+
+1. `POST /otp/request {phone}` → 202. The answer is the same whether or not the number has an account. 503: no SMS sender is
+   connected; 502: the SMS could not be sent to this number; 429: too many codes.
+2. `POST /otp/verify {phone, code}` → `{account: true}` and she is signed in for 30 days, or `{account: false, proof}`: the code was
+   right, but nobody has an account with this number. The `proof` is good for 20 minutes and only for this number.
+3. `POST /signup {phone, proof, full_name, clinic_id, contact: {name, relationship, phone}, agrees: true}` → 201 and signed in.
+   `GET /clinics` lists the clinics she can choose from. A nurse of that clinic sees her at the top of the patient list.
+4. `POST /pregnancy {kind: "due" | "period" | "born", day}`: she says it once; her visits and calls are planned from it.
+
+The made-up demo numbers (+234 800 000 0xxx) get no SMS. They open with `CARELINE_DEMO_CODE`.
+
 `GET /me` (her pregnancies, next visits, next call, calls in plain language, what to do in an emergency),
 `POST /callback-request {reason?}` (raises an amber alert for staff), `GET /profile`, `PATCH /profile {language}` (she can
 change only her call language; the clinic changes phone, address and emergency contact). She sees only records
@@ -127,8 +141,8 @@ Calls on her screen: `GET /call`, `POST /call/answer`, `POST /call/decline`.
 `GET /call` also has `last` when nothing rings and the case is still open: `{at, about, picked_up, coming, told, rings_again, go_to}`.
 `told` (what she told CareLine) is empty unless they picked up.
 
-For her emergency contact (husband, mother, sister). The same sign-in with the number she gave: `POST /otp/request`,
-`POST /otp/verify`, `POST /logout`; `GET /me` (who they are the contact for, nothing medical); `GET /call`,
+For her emergency contact (husband, mother, sister). They sign in with the number she gave, and the SMS code: `POST /otp/request`,
+`POST /otp/verify` (404 when nobody named this number), `POST /logout`; `GET /me` (who they are the contact for, nothing medical); `GET /call`,
 `POST /call/answer`, `POST /call/decline`. Own cookies, so the clinic, the mother and the family can be open in one browser.
 
 ## Not for the frontend

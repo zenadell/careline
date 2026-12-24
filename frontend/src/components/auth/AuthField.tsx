@@ -64,6 +64,36 @@ export function AuthField({ label, hint, error, code = false, type = "text", cla
   );
 }
 
+/** A choice that looks like the fields around it. An empty choice shows the label in its place. */
+export function AuthSelect({ label, error, children, id, ...rest }: React.SelectHTMLAttributes<HTMLSelectElement> & { label: string; error?: string }) {
+  const auto = useId();
+  const fieldId = id ?? auto;
+  const empty = !rest.value;
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="relative">
+        <select
+          id={fieldId}
+          aria-invalid={!!error || undefined}
+          aria-describedby={error ? `${fieldId}-help` : undefined}
+          className={`peer w-full h-14 appearance-none rounded-2xl border bg-surface-subtle pl-4 pr-11 pt-5 pb-1.5 text-body-md text-on-surface outline-none truncate transition-all duration-200
+            hover:bg-soft-blush/40 focus:bg-surface-card focus:border-primary focus:ring-4 focus:ring-primary/10 ${error ? "border-critical/60" : "border-transparent"}`}
+          {...rest}
+        >
+          {children}
+        </select>
+        <label
+          htmlFor={fieldId}
+          className={`pointer-events-none absolute left-4 top-1/2 font-label text-text-secondary transition-all duration-200 ${empty ? "-translate-y-1/2 text-body-md" : "-translate-y-[130%] text-[11px]"} peer-focus:text-primary`}
+        >
+          {label}
+        </label>
+      </div>
+      {error && <span id={`${fieldId}-help`} className="px-1 text-body-sm text-critical">{error}</span>}
+    </div>
+  );
+}
+
 /** Big primary button with a light sweep on hover, as in the template. */
 export function AuthButton({ busy, children, icon, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { busy?: boolean; icon?: string }) {
   return (

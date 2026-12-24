@@ -1,6 +1,5 @@
-"""Optional mother portal: sign in with her phone number and the code from her clinic, then
-see her own pregnancy, appointments and calls, and ask for help. Mothers who never use it still
-get every CareLine service by ordinary phone calls."""
+"""The mother's own pages. She makes her account herself, or her clinic registered her, and signs in with her phone number and the
+code that comes to it by SMS. Then she sees her pregnancy, appointments and calls, and asks for help."""
 
 from __future__ import annotations
 
@@ -29,12 +28,13 @@ from ..models import (
     User,
 )
 from ..rules.pregnancy import gestational_weeks
-from ..schemas import CallbackRequestIn, MotherProfileIn, OtpRequestIn, OtpVerifyIn, PhonePositionIn
+from ..schemas import CallbackRequestIn, MotherProfileIn, OtpRequestIn, OtpVerifyIn, PhonePositionIn, PregnancyIn, SignUpIn
 from ..security import Principal, clear_session_cookies, client_ip, limiter, mother
-from ..services import audit, call_settings, nurse_calls, sign_in, webcall
+from ..services import audit, call_settings, enrol, nurse_calls, sign_in, webcall
 from ..services import help as getting_help
 from ..services.appointments import LAGOS, hhmm
 from ..services.clinical import patient_facing_summary
+from ..services.telephony import on_her_screen
 
 router = APIRouter(prefix="/api/v1/mother", tags=["mother"])
 
@@ -48,12 +48,24 @@ EMERGENCY_GUIDANCE = [
 
 @router.post("/otp/request", status_code=202)
 async def request_otp(body: OtpRequestIn, request: Request, db: AsyncSession = Depends(get_db, scope="function")):
-    return await sign_in.ask(db, request, "mother", body.phone)
+    return await sign_in.ask(db, request, body.phone)
 
 
 @router.post("/otp/verify")
 async def verify_otp(body: OtpVerifyIn, request: Request, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
-    await sign_in.check(db, request, response, "mother", body.phone, body.code)
+    return await sign_in.check(db, request, response, "mother", body.phone, body.code)
+
+
+@router.get("/clinics")
+async def clinics(db: AsyncSession = Depends(get_db, scope="function")):
+    """Open to everybody, for the sign-up form: the names of the clinics that work with CareLine."""
+    return await enrol.clinics(db)
+
+
+@router.post("/signup", status_code=201)
+async def sign_up(body: SignUpIn, request: Request, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
+    limiter.check(f"signup-ip:{client_ip(request)}", 10, 3600)
+    await sign_in.open_session(db, request, response, "mother", await enrol.sign_up(db, request, body))
     return {"ok": True}
 
 
@@ -206,6 +218,7 @@ async def me(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, 
             "first_name": pt.full_name.split()[0],
             "facility": {"name": h.name, "address": h.address, "phone": h.phone},
             "next_call_at": next_call,
+            "rings_here": on_her_screen(pt.phone),  # on her CareLine page, not as an ordinary phone call
             "pregnancies": [{"edd": g.edd, "days": (today - g.lmp).days if g.status == "active" else None, "status": g.status, "delivery_date": g.delivery_date,
                              "weeks": gestational_weeks(g.lmp, today) if g.status == "active" else None,
                              "trimester": (1 if gestational_weeks(g.lmp, today) < 13 else 2
@@ -217,6 +230,19 @@ async def me(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, 
         })
     return {"records": out, "emergency_guidance": EMERGENCY_GUIDANCE,
             "careline_phone": get_settings().phone_number or None}
+
+
+@router.post("/pregnancy", status_code=201)
+async def my_pregnancy(body: PregnancyIn, request: Request, p: Principal = Depends(mother),
+                       db: AsyncSession = Depends(get_db, scope="function")):
+    """Asked once, after she made her own account. A wrong date is put right by her clinic."""
+    pt = await _active_record(db)
+    await apply_context(db, TenantContext(hospital_id=pt.hospital_id, scope="service"))
+    await db.execute(select(Patient.id).where(Patient.id == pt.id).with_for_update())  # two taps, one pregnancy
+    pg = await enrol.tell(db, pt, body)
+    await audit.record(db, "pregnancy.recorded", actor_type="mother", actor_id=p.session_id, hospital_id=pt.hospital_id,
+                       entity_type="patient", entity_id=pt.id, ip=client_ip(request), details={"kind": body.kind})
+    return {"edd": pg.edd, "status": pg.status}
 
 
 @router.post("/callback-request", status_code=201)

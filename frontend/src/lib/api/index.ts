@@ -381,12 +381,14 @@ export async function getMotherHome(): Promise<MotherHome> {
   const lastCall = rec?.calls[0];
   return {
     firstName: rec?.first_name ?? "there",
+    stage: !pg ? "unknown" : pg.status === "delivered" ? "born" : "pregnant",
+    bornOn: pg?.delivery_date ? fmtDate(pg.delivery_date) : undefined,
     journey: journeyFrom(pg?.edd, pg?.weeks, pg?.trimester, pg?.days),
     hospital: rec?.facility.name ?? "your clinic",
     nextAppointment: appt
       ? { when: `${fmtDate(appt.date)}${appt.time ? `, ${appt.time}` : ""}`, where: `${APPT_KIND[appt.kind]} visit #${appt.contact_number} • ${rec!.facility.name}`, date: appt.date }
       : { when: "Not booked yet", where: rec?.facility.name ?? "Your clinic" },
-    upcomingCall: { when: rec?.next_call_at ? fmtDateTime(rec.next_call_at) : "Your clinic will call you", phoneHint: "CareLine calls your registered phone" },
+    upcomingCall: { when: rec?.next_call_at ? fmtDateTime(rec.next_call_at) : "Your clinic will call you", phoneHint: rec?.rings_here ? "It rings here. Keep this page open." : "CareLine calls your phone. No internet needed." },
     reminders: [
       { icon: "medication", text: "Take your iron and folic acid tablets every day, as your clinic told you." },
       ...(guidance[0] ? [{ icon: "emergency", text: guidance[0], urgent: true }] : []),

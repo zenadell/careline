@@ -225,7 +225,7 @@ async def test_a_phone_on_the_same_wifi_can_stay_signed_in_while_developing(clie
 
 async def test_what_was_done_is_saved_before_the_answer_goes_out(app, nurse, owner_db):
     """On the live server, 24 December: the nurse gave a code, and it was refused half a second later. The answer was faster than the database."""
-    pid, saved, count = await find_patient(nurse, "Amaka"), [], "SELECT count(*) FROM mother_otps WHERE given_by = 'clinic'"
+    pid, saved, count = await find_patient(nurse, "Amaka"), [], "SELECT count(*) FROM audit_logs WHERE action = 'patient.phone_checked'"
 
     async def watched(scope, receive, send):
         async def answers(message):
@@ -236,7 +236,7 @@ async def test_what_was_done_is_saved_before_the_answer_goes_out(app, nurse, own
     clinic = Client(watched)
     await clinic.login("nurse.abakpa@demo.careline.ng")
     before = await owner_db.fetchval(count)
-    assert (await clinic.post(f"/api/v1/hospital/patients/{pid}/sign-in-code", {"who": "patient"})).status_code == 200
+    assert (await clinic.post(f"/api/v1/hospital/patients/{pid}/phone-checked")).status_code == 200
     assert saved[-1] == before + 1
     late = [f"{p.name}:{n}" for p in Path("app").rglob("*.py") for n, line in enumerate(p.read_text().splitlines(), 1)
             if "Depends(get_db)" in line]

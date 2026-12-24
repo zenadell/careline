@@ -50,7 +50,20 @@ export const registerFacility = (input: FacilitySignupInput) => call<unknown>("P
 
 export type PhonePortal = "mother" | "family";
 export const requestOtp = (portal: PhonePortal, phone: string) => call<{ message: string; by_sms: boolean }>("POST", `/${portal}/otp/request`, { phone });
-export const verifyOtp = (portal: PhonePortal, phone: string, code: string) => call<{ ok: true }>("POST", `/${portal}/otp/verify`, { phone, code });
+/** `account: false`: the code was right, but nobody has an account with this number yet. The proof makes one, without a second code. */
+export const verifyOtp = (portal: PhonePortal, phone: string, code: string) =>
+  call<{ account: true } | { account: false; proof: string }>("POST", `/${portal}/otp/verify`, { phone, code });
+export const getClinics = () => call<{ id: string; name: string; area: string }[]>("GET", "/mother/clinics");
+export interface MotherSignUp {
+  phone: string;
+  proof: string;
+  full_name: string;
+  clinic_id: string;
+  contact: { name: string; relationship: string; phone: string };
+  agrees: true;
+}
+export const signUpMother = (input: MotherSignUp) => call<{ ok: true }>("POST", "/mother/signup", input);
+export const tellMyPregnancy = (kind: "due" | "period" | "born", day: string) => call<unknown>("POST", "/mother/pregnancy", { kind, day });
 export const phoneLogout = (portal: PhonePortal) => call<{ ok: true }>("POST", `/${portal}/logout`);
 
 /* ---------- Their calls, answered in this browser while there is no phone line ---------- */
@@ -90,9 +103,7 @@ export const registerPatient = (input: NewPatientInput) =>
   call<{ id: string; edd: string; gestational_weeks: number; follow_ups_scheduled: number }>("POST", "/hospital/patients", input);
 /** The nurse has rung the number and her phone rang. */
 export const markPhoneChecked = (patientId: string) => call<{ phone_checked_at: string }>("POST", `/hospital/patients/${patientId}/phone-checked`);
-/** A code for her, or for her emergency contact, to sign in on their own phone. Shown once. */
-export const giveSignInCode = (patientId: string, who: "patient" | "contact") =>
-  call<{ name: string; phone: string; code: string; page: string }>("POST", `/hospital/patients/${patientId}/sign-in-code`, { who });
+export const tellPregnancy = (patientId: string, kind: "due" | "period" | "born", day: string) => call<unknown>("POST", `/hospital/patients/${patientId}/pregnancy`, { kind, day });
 /** Give a patient a usual worker; null takes her off everyone's list. */
 export const assignPatientWorker = (patientId: string, userId: string | null) => call<unknown>("PATCH", `/hospital/patients/${patientId}`, { assigned_to: userId });
 

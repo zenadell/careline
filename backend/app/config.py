@@ -46,13 +46,16 @@ class Settings(BaseSettings):
 
     session_idle_minutes: int = 30
     session_absolute_hours: int = 12
-    mother_session_hours: int = 24
+    mother_session_hours: int = 24 * 30  # it is her own phone, and every new sign-in costs an SMS
     cookie_secure: bool = True
     cors_origins: list[str] = Field(default_factory=list)
 
     login_max_failures: int = 5
     login_lockout_minutes: int = 15
     otp_ttl_minutes: int = 10
+    sms_codes_per_day: int = 200  # for everybody together, so that nobody can run up the SMS bill
+    # Six digits that open the made-up demo numbers (+234 800 000 0xxx) on a server, where no SMS can reach them. Empty: they stay closed.
+    demo_code: str = Field(default="", pattern=r"^(\d{6})?$")
 
     # Telephony: "simulated" (no phone line: everybody is rung on their own CareLine page), "incoming" (people can ring the CareLine
     # number, but CareLine still rings them on their page), or "livekit" (also rings real phones, over a SIP trunk).
@@ -64,8 +67,8 @@ class Settings(BaseSettings):
     voice_server_agent_name: str = "careline-server"  # the one on LiveKit's server (Call settings in the admin portal)
     # Testing only: the readable log of a call that ran on LiveKit's server is saved in this folder, in plain text.
     call_log_dir: str = ""
-    # Optional: real SMS through Twilio (services/sms.py). Without it a mother signs in with the code her clinic gave her, and
-    # alerts stay on the dashboard. The first three send sign-in codes. The sender (a number, a name or a messaging service)
+    # Optional: real SMS through Twilio (services/sms.py). Without it nobody new can sign in to the mother's and the family's pages,
+    # and alerts stay on the dashboard. The first three send sign-in codes. The sender (a number, a name or a messaging service)
     # is for alerts to the clinic.
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""

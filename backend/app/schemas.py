@@ -290,6 +290,45 @@ class OtpVerifyIn(OtpRequestIn):
     code: str = Field(pattern=r"^\d{6}$")
 
 
+class ContactIn(Strict):
+    """Whom CareLine calls when she needs help."""
+    name: str = Field(min_length=2, max_length=200)
+    relationship: str = Field(default="", max_length=40)
+    phone: str = Field(max_length=30)
+
+    @field_validator("phone")
+    @classmethod
+    def _check_phone(cls, v: str) -> str:
+        return _phone(v)
+
+
+class SignUpIn(OtpRequestIn):
+    """A mother makes her own account. `proof` comes with the right code (otp/verify)."""
+    proof: str = Field(max_length=100)
+    full_name: str = Field(min_length=3, max_length=200)
+    clinic_id: uuid.UUID
+    contact: ContactIn
+    agrees: Literal[True]  # to calls, SMS, and her clinic seeing what she tells CareLine
+
+    @field_validator("full_name")
+    @classmethod
+    def _first_and_last(cls, v: str) -> str:
+        if len(v.split()) < 2 or any(ch.isdigit() for ch in v):
+            raise ValueError("enter your first name and your last name")
+        return " ".join(v.split())
+
+    @model_validator(mode="after")
+    def _somebody_else(self):
+        if self.contact.phone == self.phone:
+            raise ValueError("your contact person needs a different phone number from yours")
+        return self
+
+
+class PregnancyIn(Strict):
+    kind: Literal["due", "period", "born"]  # the baby is due, her last period began, or the baby was born, on this day
+    day: date
+
+
 class CallbackRequestIn(Strict):
     reason: str = Field(default="", max_length=300)
 
@@ -299,10 +338,6 @@ class PhonePositionIn(Strict):
     lat: float = Field(ge=-90, le=90)
     lng: float = Field(ge=-180, le=180)
     accuracy: float = Field(default=0, ge=0, le=10_000_000)  # metres
-
-
-class SignInCodeIn(Strict):
-    who: Literal["patient", "contact"] = "patient"
 
 
 class MotherProfileIn(Strict):

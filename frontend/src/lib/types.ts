@@ -76,8 +76,10 @@ export interface Patient {
   consent: string;
   /** When it was seen that this number rings her phone. */
   phoneChecked?: string;
-  /** She and the person CareLine rings for her get their sign-in code by SMS. */
-  codeBySms?: boolean;
+  /** She made her own account. */
+  selfRegistered?: boolean;
+  /** She has not said yet when her baby is due. */
+  noPregnancy?: boolean;
   consentFlags?: Partial<Record<"data_processing" | "automated_calls" | "sms" | "call_recording", boolean>>;
   facility: string;
   distanceFromFacility?: string;
@@ -355,6 +357,10 @@ export interface BabyWeek {
 
 export interface MotherHome {
   firstName: string;
+  /** "unknown": she made her own account and has not said yet when her baby is due. */
+  stage: "unknown" | "pregnant" | "born";
+  /** Only when the baby is born. */
+  bornOn?: string;
   journey: PregnancyJourney;
   hospital: string;
   nextAppointment: { when: string; where: string; /** yyyy-mm-dd */ date?: string };

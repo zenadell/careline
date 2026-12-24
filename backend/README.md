@@ -24,7 +24,8 @@ Open **http://localhost:8000/console**, the test console for every core feature.
 `nurse.bodija@demo.careline.ng` (a different hospital), `admin@demo.careline.ng` (platform admin, sets up MFA on
 first sign-in), `nurse.nsukka@demo.careline.ng` (a hospital in another town, for the nearest-hospital story).
 Mother: `/mother/login`, phone `08000000001`. Her husband: `/family/login`, phone `08000000002`. For these made-up numbers
-the code is shown on the screen; for a real number the clinic gives it, from the patient page.
+the code is `CARELINE_DEMO_CODE` from `.env` (no SMS is sent). A real number gets its code by SMS. A new mother makes her own account
+at `/mother/signup`; to try it without SMS, use a made-up number such as `08000000777`.
 
 Demo flow: Patients → Amaka → **Call now** → Calls → **Answer with a form** → tick severe headache + blurred vision →
 **Finish call** → Alert centre shows RED with the reasons → open it → Acknowledge → Resolve.

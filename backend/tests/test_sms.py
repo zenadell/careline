@@ -1,99 +1,74 @@
 """Real SMS (services/sms.py), with a stand-in for Twilio: nothing leaves this computer."""
 
-import asyncio
-import urllib.parse
-
-import httpx
 import pytest
 
 from app.config import Settings, get_settings
-from app.db import jobs_done
 from app.services import sms
+from tests.conftest import SMS_CODE as CODE
 from tests.conftest import find_patient, new_patient_body
 from tests.test_workflow import _ringing_call
 
 M = "/api/v1/mother/otp"
-PHONE, CODE = "+2348031234567", "482913"
-
-
-class Twilio:
-    def __init__(self):
-        self.asked: list[tuple[str, dict]] = []
-        self.down = False
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        form = dict(urllib.parse.parse_qsl(request.content.decode()))
-        assert request.headers["authorization"].startswith("Basic ")
-        what = request.url.path.rsplit("/", 1)[-1]
-        self.asked.append((what, form))
-        if self.down:
-            return httpx.Response(400, json={"code": 21608, "message": f"The number {form['To']} is unverified."})
-        if what == "VerificationCheck":
-            if form["Code"] == "000000":
-                return httpx.Response(404, json={"code": 20404})
-            return httpx.Response(200, json={"status": "approved" if form["Code"] == CODE else "pending"})
-        return httpx.Response(201, json={"status": "pending"})
-
-    async def was_asked(self, times):
-        """Sending starts at the commit, which can come just after the answer. Then a moment for one too many."""
-        for _ in range(100):
-            if len(self.asked) >= times:
-                break
-            await asyncio.sleep(0.02)
-        await asyncio.sleep(0.05)
-        await jobs_done()
-        assert len(self.asked) == times
-
-    def got(self, what):
-        return [form for name, form in self.asked if name == what]
-
-
-@pytest.fixture
-def twilio(monkeypatch):
-    s, stand_in = get_settings(), Twilio()
-    for name, value in {"account_sid": "ACtest", "auth_token": "secret", "verify_sid": "VAtest", "from": "CareLine"}.items():
-        monkeypatch.setattr(s, f"twilio_{name}", value)
-    monkeypatch.setattr(sms, "transport", httpx.MockTransport(stand_in))
-    monkeypatch.setattr(sms, "state", {"sent": 0, "last_error": None})
-    return stand_in
+PHONE = "+2348031234567"
 
 
 async def test_her_code_comes_by_sms_and_never_on_the_screen(nurse, client, twilio, caplog):
-    r = await nurse.post("/api/v1/hospital/patients", new_patient_body(full_name="Code Mother", phone=PHONE))
-    assert r.status_code == 201, r.text
-    shown = (await nurse.get(f"/api/v1/hospital/patients/{r.json()['id']}")).json()
-    assert shown["patient"]["code_by_sms"] is True and [c["code_by_sms"] for c in shown["emergency_contacts"]] == [True]
-    amaka = (await nurse.get(f"/api/v1/hospital/patients/{await find_patient(nurse, 'Amaka')}")).json()["patient"]
-    assert amaka["code_by_sms"] is False  # a made-up number: no SMS can reach it
+    """Her clinic registered her. She signs in without the clinic, and typing the code also shows that it is her phone."""
+    pid = (await nurse.post("/api/v1/hospital/patients", new_patient_body(full_name="Code Mother", phone=PHONE))).json()["id"]
+    assert (await nurse.get(f"/api/v1/hospital/patients/{pid}")).json()["patient"]["phone_checked_at"] is None
     c = client()
     r = await c.post(f"{M}/request", {"phone": "0803 123 4567"}, csrf=False)
-    await twilio.was_asked(1)
     assert r.status_code == 202 and "dev_code" not in r.json() and "DEV ONLY" not in caplog.text
     assert twilio.got("Verifications") == [{"To": PHONE, "Channel": "sms"}]
 
     for wrong in ("111111", "000000"):
         assert (await c.post(f"{M}/verify", {"phone": PHONE, "code": wrong}, csrf=False)).status_code == 400
-    assert (await c.post(f"{M}/verify", {"phone": PHONE, "code": CODE}, csrf=False)).status_code == 200
+    ok = await c.post(f"{M}/verify", {"phone": PHONE, "code": CODE}, csrf=False)
+    assert ok.json() == {"ok": True, "account": True}
     assert [x["first_name"] for x in (await c.get("/api/v1/mother/me")).json()["records"]] == ["Code"]
+    assert (await nurse.get(f"/api/v1/hospital/patients/{pid}")).json()["patient"]["phone_checked_at"]
     # The same code does not open it twice, even if Twilio would say yes again.
     assert (await client().post(f"{M}/verify", {"phone": PHONE, "code": CODE}, csrf=False)).status_code == 400
 
-    # Twilio refuses: she is not told (that would show who is registered), but the admin sees why.
-    twilio.down = True
-    again = await c.post(f"{M}/request", {"phone": PHONE}, csrf=False)
-    await twilio.was_asked(5)
-    assert again.json() == r.json()
-    assert sms.state["last_error"] == "Twilio error 21608" and PHONE not in caplog.text
 
-
-async def test_unknown_and_demo_numbers_cost_nothing(client, twilio):
+async def test_the_answer_never_tells_who_is_registered(nurse, client, twilio):
+    await nurse.post("/api/v1/hospital/patients", new_patient_body(full_name="Known Mother", phone="+2348031230001"))
     c = client()
-    unknown = await c.post(f"{M}/request", {"phone": "08099990000"}, csrf=False)
-    demo = await c.post(f"{M}/request", {"phone": "+2348000000001"}, csrf=False)
-    await twilio.was_asked(0)
-    assert twilio.asked == [] and "dev_code" not in unknown.json()
-    code = demo.json()["dev_code"]
-    assert (await c.post(f"{M}/verify", {"phone": "+2348000000001", "code": code}, csrf=False)).status_code == 200
+    known, unknown = [await c.post(f"{M}/request", {"phone": p}, csrf=False) for p in ("08031230001", "08099990000")]
+    assert known.status_code == unknown.status_code == 202 and known.json() == unknown.json()
+    assert len(twilio.got("Verifications")) == 2
+
+
+async def test_she_is_told_when_no_sms_can_go_out(client, twilio, caplog, monkeypatch):
+    c = client()
+    twilio.down = True
+    r = await c.post(f"{M}/request", {"phone": PHONE}, csrf=False)
+    assert r.status_code == 502 and "could not send" in r.json()["detail"]
+    assert sms.state["last_error"] == "Twilio error 21608" and PHONE not in caplog.text and PHONE not in r.text
+    twilio.down = False
+    monkeypatch.setattr(get_settings(), "sms_codes_per_day", 0)
+    r = await c.post(f"{M}/request", {"phone": PHONE}, csrf=False)
+    assert r.status_code == 503 and "today" in r.json()["detail"]
+    monkeypatch.setattr(get_settings(), "twilio_auth_token", "")
+    r = await c.post(f"{M}/request", {"phone": PHONE}, csrf=False)
+    assert r.status_code == 503 and "clinic" not in r.json()["detail"]  # nobody is sent to the clinic for a code
+
+
+async def test_demo_numbers_cost_nothing_and_open_with_the_demo_code(client, twilio, monkeypatch):
+    s, amaka, c = get_settings(), "+2348000000001", client()
+    code = (await c.post(f"{M}/request", {"phone": amaka}, csrf=False)).json()["dev_code"]
+    assert (await c.post(f"{M}/verify", {"phone": amaka, "code": code}, csrf=False)).status_code == 200
+    monkeypatch.setattr(s, "env", "prod")
+    assert (await c.post(f"{M}/request", {"phone": amaka}, csrf=False)).status_code == 422  # no demo code is set: closed
+    monkeypatch.setattr(s, "demo_code", "246810")
+    r = await c.post(f"{M}/request", {"phone": amaka}, csrf=False)
+    assert r.status_code == 202 and "246810" not in r.text and "dev_code" not in r.json()
+    assert (await c.post(f"{M}/verify", {"phone": amaka, "code": "246811"}, csrf=False)).status_code == 400
+    assert (await c.post(f"{M}/verify", {"phone": amaka, "code": "246810"}, csrf=False)).status_code == 200
+    assert twilio.asked == []
+    # It opens made-up numbers only, never a real one.
+    await c.post(f"{M}/request", {"phone": PHONE}, csrf=False)
+    assert (await c.post(f"{M}/verify", {"phone": PHONE, "code": "246810"}, csrf=False)).status_code == 400
 
 
 @pytest.mark.parametrize("down, status", [(False, "sent"), (True, "failed")])
@@ -185,5 +160,5 @@ async def test_a_made_up_number_is_never_rung_and_never_gets_an_sms(client, nurs
 
     monkeypatch.setattr(s, "env", "prod")
     r = await client().post(f"{M}/request", {"phone": "08000000555"}, csrf=False)
-    assert r.json() == {"by_sms": False, "message": "Enter the sign-in code your clinic gave you."}
+    assert r.status_code == 422 and r.json()["detail"].startswith("No SMS can reach this number")
     assert not telephony.is_demo_number("+2348035590077") and not twilio.got("Verifications")

@@ -143,6 +143,7 @@ export interface BPatientRow {
   age: number | null;
   /** Town only; the full address is on the patient profile. */
   area: string | null;
+  self_registered: boolean;
   assigned_to: string | null;
   next_follow_up_at: string | null;
   open_alert: boolean;
@@ -290,7 +291,7 @@ export interface BPatientDetail {
     status: "active" | "inactive";
     assigned_to: string | null;
     phone_checked_at: string | null;
-    code_by_sms: boolean;
+    self_registered: boolean;
   };
   pregnancies: {
     id: string;
@@ -328,6 +329,7 @@ export interface BMotherMe {
     first_name: string;
     facility: { name: string; address: string | null; phone: string | null };
     next_call_at: string | null;
+    rings_here: boolean;
     pregnancies: { edd: string; days: number | null; status: string; delivery_date: string | null; weeks: number | null; trimester: 1 | 2 | 3 | null }[];
     upcoming_appointments: { date: string; time: string | null; kind: "anc" | "pnc"; contact_number: number }[];
     calls: { date: string; type: string; status: string; summary: string; by_nurse: boolean }[];

@@ -6,6 +6,7 @@ from datetime import date, timedelta
 
 # WHO 2016 ANC model: 8 contacts.
 ANC_CONTACT_WEEKS = [12, 20, 26, 30, 34, 36, 38, 40]
+PNC_DAYS = [1, 3, 10, 42]  # 24 h, day 3, days 7-14, week 6 (WHO postnatal contacts)
 
 
 def edd_from_lmp(lmp: date) -> date:

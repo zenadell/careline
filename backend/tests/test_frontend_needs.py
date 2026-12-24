@@ -8,9 +8,8 @@ from datetime import date, datetime, timedelta, timezone
 import asyncpg
 import pytest
 
-from app.db import TenantContext, transaction
-from app.services import sign_in
-from tests.conftest import find_patient, new_patient_body
+from app.services import sms
+from tests.conftest import by_sms, find_patient, new_patient_body
 
 H = "/api/v1/hospital"
 LAGOS = timezone(timedelta(hours=1))
@@ -44,10 +43,12 @@ async def facility_admin(client):
 
 async def sign_in_mother(client, phone):
     m = client()
-    async with transaction(TenantContext(scope="hospital")) as db:
-        code = await sign_in.give_code(db, phone)  # her clinic gave it to her
-    r = await m.post("/api/v1/mother/otp/verify", {"phone": phone, "code": code}, csrf=False)
-    assert r.status_code == 200, r.text
+    if sms.is_demo_number(phone):
+        code = (await m.post("/api/v1/mother/otp/request", {"phone": phone}, csrf=False)).json()["dev_code"]
+        r = await m.post("/api/v1/mother/otp/verify", {"phone": phone, "code": code}, csrf=False)
+    else:
+        r = await by_sms(m, phone)
+    assert r.json()["account"], r.text
     return m
 
 

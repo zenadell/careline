@@ -1,112 +1,131 @@
 """Signing in with a phone number, for a mother and for the person CareLine rings when she needs help.
 
-The code comes from her clinic. She stands at the desk, the nurse sees that the number really rings her phone, and gives her a
-sign-in code. She needs no account anywhere, and CareLine needs no SMS company. It works until the clinic gives her a new one.
+They type their number, a code comes to that phone by SMS, and they type the code. Nobody else ever sees a code: not the clinic, and no
+page shows it. The code only proves whose phone it is. A mother whose number is new then makes her own account (services/enrol.py) with
+the proof she gets here, and does not need a second code.
 
-With an SMS sender (CARELINE_TWILIO_*) she gets a one-time code by SMS, and the clinic's code is only for when none arrives. No page
-shows her the code. Outside production the answer to a made-up demo number carries it, for the tests and the test console."""
+No SMS can reach the made-up demo numbers (+234 800 000 0xxx). On a server they open with CARELINE_DEMO_CODE, which only the people who
+show CareLine know. Outside production without that setting, the answer carries a new code, for the tests and the test console."""
 
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException, Request, Response
-from sqlalchemy import text, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
-from ..crypto import blind_index, constant_time_equals, hash_token, new_otp, phone_index
-from ..db import TenantContext, transaction
-from ..models import MotherOtp
+from ..crypto import blind_index, constant_time_equals, hash_token, mask_phone, new_otp, phone_index
+from ..db import TenantContext, at_hospital, transaction
+from ..models import MotherOtp, Patient
 from ..security import client_ip, create_session, limiter
 from . import audit, sms
 
 log = logging.getLogger("careline.sign_in")
 KNOWN = {"mother": "SELECT mother_record_count(:i)", "family": "SELECT family_contact_count(:i)"}
-CLINIC_CODE_LASTS = timedelta(days=365)
-SMS_TRIES, CLINIC_TRIES = 5, 25  # wrong ones in all. For the clinic's code there are also only 6 tries in 15 minutes
+TRIES = 5  # wrong ones for one code
+PROOF_LASTS = 20 * 60  # seconds to fill in the rest of the sign-up form
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _clinic_hash(idx: str, code: str) -> str:
-    """Six digits that last are easy to guess from a plain hash, so this one needs our key."""
-    return blind_index(f"{idx}:{code}", "sign-in-code")
+async def is_known(db: AsyncSession, portal: str, idx: str) -> bool:
+    return (await db.execute(text(KNOWN[portal]), {"i": idx})).scalar_one() > 0
 
 
-async def give_code(db: AsyncSession, phone: str) -> str:
-    """For the nurse to read out or write on her card. Shown once; an older one stops working."""
-    idx, code = phone_index(phone), new_otp()
-    await db.execute(update(MotherOtp).where(MotherOtp.phone_index == idx, MotherOtp.given_by == "clinic",
-                                             MotherOtp.consumed_at.is_(None)).values(consumed_at=_now()))
-    db.add(MotherOtp(phone_index=idx, given_by="clinic", code_hash=_clinic_hash(idx, code), expires_at=_now() + CLINIC_CODE_LASTS))
-    return code
+def _proof(idx: str, until: int) -> str:
+    return f"{until}.{blind_index(f'{idx}:{until}', 'phone-proof')}"
 
 
-async def ask(db: AsyncSession, request: Request, portal: str, phone: str) -> dict:
-    """The answer never says whether the number is registered."""
+def proves(proof: str, phone: str) -> bool:
+    """This person typed the code that came to this phone, a few minutes ago."""
+    until = proof.partition(".")[0]
+    return until.isdigit() and int(until) > time.time() and constant_time_equals(proof, _proof(phone_index(phone), int(until)))
+
+
+async def ask(db: AsyncSession, request: Request, phone: str) -> dict:
+    """Any number gets a code, so this never tells who is registered. That is only said to the one who holds the phone."""
     s, idx = get_settings(), phone_index(phone)
     limiter.check(f"otp-ip:{client_ip(request)}", 10, 600)
     limiter.check(f"otp-phone:{idx}", 3, 600)
-    by_sms = sms.sends_code_to(phone)
-    out = {"by_sms": by_sms, "message": "If your clinic registered this number, a code is on its way to it by SMS." if by_sms else
-           "Enter the sign-in code your clinic gave you."}
-    if (await db.execute(text(KNOWN[portal]), {"i": idx})).scalar_one() == 0:
-        return out
-    demo = not s.is_prod and sms.is_demo_number(phone)
-    if not by_sms and not demo:
-        return out
-    await db.execute(update(MotherOtp).where(MotherOtp.phone_index == idx, MotherOtp.given_by == "sms",
-                                             MotherOtp.consumed_at.is_(None)).values(consumed_at=_now()))
-    code = new_otp()
+    demo = sms.is_demo_number(phone)
+    if demo and s.is_prod and not s.demo_code:
+        raise HTTPException(422, "No SMS can reach this number. Please use your own phone number.")
+    if not demo:
+        if not sms.can_send_codes():
+            log.error("somebody wants to sign in, but no SMS sender is set (CARELINE_TWILIO_*)")
+            raise HTTPException(503, "We cannot send codes by SMS just now. Please try again later.")
+        today = (await db.execute(select(func.count()).select_from(MotherOtp).where(
+            MotherOtp.code_hash == sms.BY_TWILIO, MotherOtp.created_at > _now() - timedelta(days=1)))).scalar_one()
+        if today >= s.sms_codes_per_day:
+            log.error("the limit of %s sign-in codes a day is reached (CARELINE_SMS_CODES_PER_DAY)", s.sms_codes_per_day)
+            raise HTTPException(503, "We cannot send more codes today. Please try again tomorrow.")
+        try:
+            await sms.send_code(phone)
+        except sms.SmsError as e:
+            log.error("no sign-in code to %s: %s", mask_phone(phone), e)
+            if e.code == sms.TOO_MANY:
+                raise HTTPException(429, "This phone was sent too many codes. Wait ten minutes, then try again.") from None
+            raise HTTPException(502, "We could not send an SMS to this number. Check the number and try again.") from None
+    await db.execute(update(MotherOtp).where(MotherOtp.phone_index == idx, MotherOtp.consumed_at.is_(None)).values(consumed_at=_now()))
+    code = s.demo_code or new_otp() if demo else ""
     db.add(MotherOtp(phone_index=idx, code_hash=hash_token(code) if demo else sms.BY_TWILIO,
                      expires_at=_now() + timedelta(minutes=s.otp_ttl_minutes)))
-    if demo:
-        log.warning("DEV ONLY: sign-in code for %s***: %s", phone[:7], code)
-        out["dev_code"] = code
-    else:
-        sms.code_soon(db, phone)
-    return out
+    out = {"by_sms": not demo, "message": "This is a demo number, so no SMS is sent. Type the demo code." if demo else
+           "We sent a 6-digit code to your phone by SMS."}
+    return out | ({"dev_code": code} if demo and not s.is_prod else {})
 
 
-async def check(db: AsyncSession, request: Request, response: Response, portal: str, phone: str, code: str) -> None:
+async def check(db: AsyncSession, request: Request, response: Response, portal: str, phone: str, code: str) -> dict:
+    """Signs in, or says that this number has no account yet and gives the proof to make one."""
     idx = phone_index(phone)
     limiter.check(f"otp-verify-ip:{client_ip(request)}", 20, 600)
     limiter.check(f"otp-verify-phone:{idx}", 6, 900)
     # Count the attempt atomically in its own transaction, so it sticks even when we reject.
     async with transaction(TenantContext(scope="auth")) as tx:
-        rows = (await tx.execute(text("""
+        row = (await tx.execute(text("""
             UPDATE mother_otps SET attempts = attempts + 1
-            WHERE phone_index = :i AND consumed_at IS NULL AND expires_at > now()
-              AND attempts < CASE given_by WHEN 'clinic' THEN CAST(:clinic AS int) ELSE CAST(:sms AS int) END
-            RETURNING id, given_by, code_hash"""), {"i": idx, "clinic": CLINIC_TRIES, "sms": SMS_TRIES})).all()
-    if not rows:
-        raise HTTPException(400, "Wrong code. Ask your clinic for your sign-in code." if not sms.can_send_codes() else
-                            "Code expired or too many attempts. Request a new one.")
-    right = None
-    for row in rows:
-        if row.given_by == "clinic":
-            ok = constant_time_equals(row.code_hash, _clinic_hash(idx, code))
-        elif row.code_hash == sms.BY_TWILIO:
-            try:
-                ok = await sms.code_is_right(phone, code)
-            except sms.SmsError as e:
-                log.error("a sign-in code could not be checked: %s", e)
-                raise HTTPException(503, "We could not check the code just now. Try again in a minute.") from None
-        else:
-            ok = constant_time_equals(row.code_hash, hash_token(code))
-        right = row if ok else right
-    if right is None:
-        raise HTTPException(400, "Wrong code")
-    if (await db.execute(text(KNOWN[portal]), {"i": idx})).scalar_one() == 0:  # a husband on her page, or the other way round
-        raise HTTPException(400, "This number is not registered here. Please ask the clinic.")
-    if right.given_by == "clinic":
-        await db.execute(update(MotherOtp).where(MotherOtp.id == right.id).values(attempts=0))
-    elif (await db.execute(update(MotherOtp).where(MotherOtp.id == right.id, MotherOtp.consumed_at.is_(None))
-                           .values(consumed_at=_now()))).rowcount != 1:
-        raise HTTPException(400, "Code already used")
+            WHERE phone_index = :i AND consumed_at IS NULL AND expires_at > now() AND attempts < :tries
+            RETURNING id, code_hash"""), {"i": idx, "tries": TRIES})).first()
+    if row is None:
+        raise HTTPException(400, "This code has expired or was tried too often. Ask for a new one.")
+    by_sms = row.code_hash == sms.BY_TWILIO
+    if by_sms:
+        try:
+            ok = await sms.code_is_right(phone, code)
+        except sms.SmsError as e:
+            log.error("a sign-in code could not be checked: %s", e)
+            raise HTTPException(503, "We could not check the code just now. Try again in a minute.") from None
+    else:
+        ok = constant_time_equals(row.code_hash, hash_token(code))
+    if not ok:
+        raise HTTPException(400, "This code is not right. Look at the SMS again.")
+    if (await db.execute(update(MotherOtp).where(MotherOtp.id == row.id, MotherOtp.consumed_at.is_(None))
+                         .values(consumed_at=_now()))).rowcount != 1:
+        raise HTTPException(400, "This code was already used. Ask for a new one.")
+    if not await is_known(db, portal, idx):
+        if portal == "family":
+            raise HTTPException(404, "No mother has given this number as her contact yet. Ask her to add you, then sign in again.")
+        return {"ok": True, "account": False, "proof": _proof(idx, int(time.time()) + PROOF_LASTS)}
+    if by_sms and portal == "mother":
+        await _it_is_her_phone(db, idx)
+    await open_session(db, request, response, portal, idx)
+    return {"ok": True, "account": True}
+
+
+async def open_session(db: AsyncSession, request: Request, response: Response, portal: str, idx: str) -> None:
     await create_session(db, response, request, portal=portal, mother_index=idx, mfa_verified=True)
     await audit.record(db, f"{portal}.login", actor_type=portal, actor_id="", ip=client_ip(request))
+
+
+async def _it_is_her_phone(db: AsyncSession, idx: str) -> None:
+    """She typed the code that came to it, so no nurse has to ring the number any more to check it."""
+    for patient_id, hospital_id in (await db.execute(text("SELECT patient_id, hospital_id FROM voice_find_patients(:i)"), {"i": idx})).all():
+        async with at_hospital(db, hospital_id):
+            await db.execute(update(Patient).where(Patient.id == patient_id, Patient.phone_checked_at.is_(None))
+                             .values(phone_checked_at=_now()))

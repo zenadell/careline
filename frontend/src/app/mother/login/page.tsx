@@ -18,7 +18,7 @@ export default function MotherLoginPage({ searchParams }: PageProps<"/mother/log
     <AuthSplit
       scene="mother"
       title="Welcome, mama"
-      subtitle="Sign in with the phone number your clinic registered"
+      subtitle="Sign in with your phone number"
       alternatives={[{ href: "/family/login", label: "I am her husband or family", icon: <Icon name="group" size={20} /> }, { href: "/login", label: "I work at a clinic", icon: <Icon name="local_hospital" size={20} /> }]}
       footer={<p>Stay signed in and keep this page open: CareLine rings you here.</p>}
     >

@@ -7,7 +7,7 @@ import pytest
 
 from app.models import Hospital
 from app.services import places, scheduler
-from tests.conftest import new_patient_body
+from tests.conftest import by_sms, new_patient_body
 from tests.test_workflow import PRE_ECLAMPSIA, _ringing_call
 
 H, V = "/api/v1/hospital", "/api/voice/calls"
@@ -255,56 +255,19 @@ class places_at:
 
 # --- signing in, and the family's own screen ----------------------------------------------------------------------------
 
-async def give_code(nurse, pid, who="patient"):
-    r = await nurse.post(f"{H}/patients/{pid}/sign-in-code", {"who": who})
-    assert r.status_code == 200, r.text
-    return r.json()
-
-
-async def test_the_clinic_gives_her_a_code_and_it_keeps_working(nurse, client, owner_db):
-    phone = "+2348035570001"
-    pid = (await nurse.post(f"{H}/patients", new_patient_body(full_name="Card Mother", phone=phone))).json()["id"]
-    c = client()
-    asked = (await c.post("/api/v1/mother/otp/request", {"phone": phone}, csrf=False)).json()
-    unknown = (await c.post("/api/v1/mother/otp/request", {"phone": "+2348035570002"}, csrf=False)).json()
-    assert asked == unknown and "dev_code" not in asked and "clinic" in asked["message"]  # a real number never shows a code
-    first = (await give_code(nurse, pid))["code"]
-    code = (await give_code(nurse, pid))["code"]
-    verify = "/api/v1/mother/otp/verify"
-    if first != code:
-        assert (await client().post(verify, {"phone": phone, "code": first}, csrf=False)).status_code == 400
-    for _ in range(2):  # also tomorrow, after she has signed out
-        c = client()
-        assert (await c.post(verify, {"phone": phone, "code": code}, csrf=False)).status_code == 200
-        assert (await c.get("/api/v1/mother/me")).json()["records"][0]["first_name"] == "Card"
-    assert code not in (await owner_db.fetchval("SELECT code_hash FROM mother_otps WHERE given_by = 'clinic' ORDER BY created_at DESC LIMIT 1"))
-
-
-async def test_nobody_can_guess_the_code(nurse, client):
-    phone = "+2348035570003"
-    pid = (await nurse.post(f"{H}/patients", new_patient_body(full_name="Guess Mother", phone=phone))).json()["id"]
-    code = (await give_code(nurse, pid))["code"]
-    wrong = "111111" if code != "111111" else "222222"
-    answers = [(await client().post("/api/v1/mother/otp/verify", {"phone": phone, "code": wrong}, csrf=False)).status_code
-               for _ in range(8)]
-    assert answers == [400] * 6 + [429] * 2
-
-
-async def test_only_her_own_clinic_gives_her_a_code(nurse, other_nurse, owner_db):
+async def test_a_new_number_is_not_checked_yet(nurse):
     pid = (await nurse.post(f"{H}/patients", new_patient_body(full_name="Private Mother", phone="+2348035570004"))).json()["id"]
-    assert (await other_nurse.post(f"{H}/patients/{pid}/sign-in-code", {"who": "patient"})).status_code == 404
     assert (await nurse.get(f"{H}/patients/{pid}")).json()["patient"]["phone_checked_at"] is None
     assert (await nurse.post(f"{H}/patients/{pid}/phone-checked")).status_code == 200
     assert (await nurse.get(f"{H}/patients/{pid}")).json()["patient"]["phone_checked_at"]
-    await nurse.patch(f"{H}/patients/{pid}", {"phone": "+2348035570005"})  # another number is not checked yet
+    await nurse.patch(f"{H}/patients/{pid}", {"phone": "+2348035570005"})
     assert (await nurse.get(f"{H}/patients/{pid}")).json()["patient"]["phone_checked_at"] is None
 
 
 async def test_the_call_rings_on_her_husbands_own_screen(nurse, client, voice):
     pid, call, family = await danger(nurse, voice, "Screen Mother")
-    code = (await give_code(nurse, pid, "contact"))["code"]
     he, stranger = client(), client()
-    assert (await he.post("/api/v1/family/otp/verify", {"phone": family, "code": code}, csrf=False)).status_code == 200
+    assert (await by_sms(he, family, "family")).status_code == 200
     me = (await he.get("/api/v1/family/me")).json()
     assert me["name"] == "Emeka Test" and me["for"] == [
         {"first_name": "Screen", "relationship": "husband", "clinic": "Abakpa Primary Health Centre"}]
@@ -313,7 +276,8 @@ async def test_the_call_rings_on_her_husbands_own_screen(nurse, client, voice):
     await family_call(nurse, pid)
     assert (await he.get("/api/v1/family/call")).json() == {"ringing": True, "about": "Screen"}
     # Her own page does not ring, and his number does not open her page.
-    assert (await stranger.post("/api/v1/mother/otp/verify", {"phone": family, "code": code}, csrf=False)).status_code == 400
+    assert (await by_sms(stranger, family)).json()["account"] is False
+    assert (await by_sms(stranger, "+2348035579999", "family")).status_code == 404
     assert (await he.get("/api/v1/mother/me")).status_code == 401
     assert (await he.post("/api/v1/family/call/decline")).status_code == 200  # he cannot talk: the nurses know at once
     assert (await alert_of(nurse, call))["take_over_at"]
@@ -326,7 +290,7 @@ async def test_she_sees_what_is_being_done(nurse, client, voice):
         full_name="Watching Mother", phone=phone,
         emergency_contact={"name": "Emeka Test", "relationship": "husband", "phone": "+2348035570010", "language": "en"}))).json()["id"]
     m = client()
-    await m.post("/api/v1/mother/otp/verify", {"phone": phone, "code": (await give_code(nurse, pid))["code"]}, csrf=False)
+    await by_sms(m, phone)
     assert (await m.get("/api/v1/mother/help")).json() == {"active": False}
     call = await _ringing_call(nurse, pid)
     assert (await m.post("/api/v1/mother/call/where", {"lat": 6.86, "lng": 7.40, "accuracy": 30})).status_code == 200
@@ -342,9 +306,9 @@ async def test_i_need_help_now(nurse, client, voice, monkeypatch, owner_db):
     passes = []
     monkeypatch.setattr(webcall, "join_pass", lambda place, key, metadata: passes.append(metadata) or {"url": "wss://x", "token": "t"})
     phone = "+2348035570011"
-    pid = (await nurse.post(f"{H}/patients", new_patient_body(full_name="Urgent Mother", phone=phone))).json()["id"]
+    await nurse.post(f"{H}/patients", new_patient_body(full_name="Urgent Mother", phone=phone))
     m = client()
-    await m.post("/api/v1/mother/otp/verify", {"phone": phone, "code": (await give_code(nurse, pid))["code"]}, csrf=False)
+    await by_sms(m, phone)
     assert (await m.post("/api/v1/mother/call/help")).json()["token"] == "t"
     [meta] = passes
     assert set(meta) == {"call_id", "call_type", "web"} and meta["call_type"] == "emergency"  # no name and no number leave us
@@ -482,7 +446,7 @@ async def test_his_call_raises_no_second_alert_for_the_same_emergency(nurse, voi
 async def test_he_missed_the_call_and_his_page_tells_him(nurse, voice, client):
     pid, call, family = await danger(nurse, voice, "Missed Mother")
     he = client()
-    await he.post("/api/v1/family/otp/verify", {"phone": family, "code": (await give_code(nurse, pid, "contact"))["code"]}, csrf=False)
+    await by_sms(he, family, "family")
     await help_her(voice, call, can_go=False)
     await family_call(nurse, pid)
     await he.post("/api/v1/family/call/decline")

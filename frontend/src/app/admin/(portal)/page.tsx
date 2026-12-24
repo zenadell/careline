@@ -28,7 +28,7 @@ export default async function AdminHome() {
   const services = [
     { label: "Database", ok: svc.database.ok, note: svc.database.ok ? "Responding" : "Not reachable", icon: "database" },
     { label: "Telephony", ok: svc.telephony.configured, note: `${svc.telephony.provider} · ${svc.telephony.calls_last_24h} calls today`, icon: "call" },
-    { label: "SMS", ok: svc.sms.codes && !svc.sms.last_error, note: svc.sms.last_error ?? (svc.sms.codes ? `Sign-in codes are sent${svc.sms.alerts ? ", and red alerts to the clinic" : ""}` : "Not connected: sign-in codes show on the screen"), icon: "sms" },
+    { label: "SMS", ok: svc.sms.codes && !svc.sms.last_error, note: svc.sms.last_error ?? (svc.sms.codes ? `Sign-in codes are sent${svc.sms.alerts ? ", and red alerts to the clinic" : ""}` : "Not connected: nobody can get a sign-in code"), icon: "sms" },
     { label: "Call scheduler", ok: svc.scheduler.enabled && !svc.scheduler.last_error, note: svc.scheduler.last_error ?? (svc.scheduler.last_run ? `Last run ${fmtDateTime(svc.scheduler.last_run)}` : "Not run yet"), icon: "schedule" },
     { label: "Voice agent", ok: svc.voice_agent.service_token_set, note: svc.voice_agent.service_token_set ? (svc.voice_agent.place === "server" ? "Runs on LiveKit's server" : "Runs beside the backend") : "Service token missing", icon: "graphic_eq" },
     { label: "Rules engine", ok: true, note: svc.rules_engine.version, icon: "rule" },

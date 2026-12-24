@@ -5,7 +5,8 @@ import { Pill } from "@/components/ui/Pill";
 import { CaseReportCard } from "@/components/hospital/CaseReportCard";
 import { CallHerButton } from "@/components/hospital/CallHerButton";
 import { CallNowButton } from "@/components/hospital/CallNowButton";
-import { PhoneAccess } from "@/components/hospital/PhoneAccess";
+import { PhoneCheck } from "@/components/hospital/PhoneCheck";
+import { PregnancyMissing } from "@/components/hospital/PregnancyMissing";
 import { AssignWorker } from "@/components/hospital/AssignWorker";
 import { getCurrentUser, getPatient, listAssignableStaff } from "@/lib/api";
 import type { TimelineEvent } from "@/lib/types";
@@ -51,6 +52,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
               <h1 className="font-headline text-headline-lg text-on-surface">{p.name}</h1>
               {p.openAlert && <Pill tone="critical">Open Critical Alert</Pill>}
               {!p.openAlert && <Pill tone={p.status.tone}>{p.status.label}</Pill>}
+              {p.selfRegistered && <Pill tone="neutral">Signed up herself</Pill>}
             </div>
             <p className="text-body-md text-text-secondary">
               <span className="font-mono text-mono-md text-on-surface">{p.ref}</span>
@@ -114,11 +116,12 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
           </article>
 
           {me.permissions.includes("patients:write") && (
-            <PhoneAccess patientId={p.id} phone={p.phone} checked={p.phoneChecked} bySms={p.codeBySms} contact={p.emergencyContact.name === "—" ? undefined : p.emergencyContact.name.split(" ")[0]} />
+            <PhoneCheck patientId={p.id} phone={p.phone} checked={p.phoneChecked} />
           )}
 
           <article className={card}>
             <h2 className="font-headline text-[17px] leading-6 text-on-surface border-b border-outline-variant pb-2">Maternal &amp; Pregnancy Details</h2>
+            {p.noPregnancy && me.permissions.includes("patients:write") ? <PregnancyMissing patientId={p.id} /> : <>
             <dl className="grid grid-cols-2 gap-3">
               <div>
                 <dt className={lbl}>Last Menstrual Period</dt>
@@ -141,6 +144,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
               <dt className={`${lbl} mb-1`}>Next Clinic Contact</dt>
               <dd className="text-body-sm text-on-surface">{p.pregnancy.notes}</dd>
             </div>
+            </>}
           </article>
         </div>
 

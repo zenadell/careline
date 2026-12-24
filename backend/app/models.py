@@ -161,7 +161,6 @@ class MotherOtp(Base):
     __tablename__ = "mother_otps"
     id: Mapped[uuid.UUID] = _id()
     phone_index: Mapped[str] = mapped_column(String(64), index=True)
-    given_by: Mapped[str] = mapped_column(String(10), default="sms", server_default="sms")  # sms|clinic (services/sign_in.py)
     code_hash: Mapped[str] = mapped_column(String(64))
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -186,6 +185,7 @@ class Patient(Base):
     landmark: Mapped[str | None] = mapped_column(EncryptedText("patients.landmark"))
     status: Mapped[str] = mapped_column(String(20), default="active")
     phone_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # the number really rings her phone
+    self_registered: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # she made her own account
     assigned_to: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = _created()

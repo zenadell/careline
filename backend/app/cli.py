@@ -210,8 +210,8 @@ async def seed_demo() -> None:
     print("  Hospital portal: nurse.abakpa@demo.careline.ng, admin.abakpa@demo.careline.ng (Abakpa PHC)")
     print("                   nurse.bodija@demo.careline.ng (Bodija HC, a different tenant)")
     print("                   nurse.nsukka@demo.careline.ng (Nsukka Demo Hospital, receives patients who are near it)")
-    print("  Mother portal:   +2348000000001 (Amaka); her code is on her patient page"
-          + ("" if get_settings().is_prod else ", and shown on the screen because the number is made up"))
+    print("  Mother portal:   +2348000000001 (Amaka), a made-up number: it opens with CARELINE_DEMO_CODE"
+          + ("" if get_settings().is_prod else ", or with the code in the answer when that is not set"))
     print("  Family screen:   /family with +2348000000002 (Chinedu, her husband)")
 
 

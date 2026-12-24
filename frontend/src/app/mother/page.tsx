@@ -6,6 +6,7 @@ import { HelpNow } from "@/components/mother/HelpNow";
 import { KickCounter } from "@/components/mother/KickCounter";
 import { Content, IconBadge, MobileFrame, SoftCard } from "@/components/mother/MobileFrame";
 import { ProgressRing } from "@/components/mother/ProgressRing";
+import { TellPregnancy } from "@/components/mother/TellPregnancy";
 import { getMotherHome, getMotherSupport } from "@/lib/api";
 import { aFruit, babyWeekFor } from "@/lib/content/babyWeeks";
 
@@ -33,7 +34,7 @@ export default async function MotherHomePage() {
             <p className="text-body-lg text-text-secondary flex items-center gap-2">
               <i className="bi bi-sun-fill text-peach" aria-hidden="true" /> Hello <strong className="text-dark-wine">{h.firstName}</strong>
             </p>
-            <h1 className="font-headline text-headline-lg lg:text-display-lg text-dark-wine">how&apos;s your bump today?</h1>
+            <h1 className="font-headline text-headline-lg lg:text-display-lg text-dark-wine">{h.stage === "pregnant" ? "how\u2019s your bump today?" : "how are you today?"}</h1>
           </div>
         </Reveal>
 
@@ -41,8 +42,19 @@ export default async function MotherHomePage() {
           <HelpNow />
         </Reveal>
 
+        {h.stage === "unknown" && <TellPregnancy />}
+        {h.stage === "born" && (
+          <SoftCard delay={0.08} className="!bg-rose-soft flex items-center gap-gutter-md">
+            <IconBadge icon="balloon-heart-fill" />
+            <div>
+              <h2 className="font-headline text-headline-md text-dark-wine">Your baby is here</h2>
+              <p className="text-body-md text-on-surface">Born on {h.bornOn}. CareLine keeps calling to hear how you both are.</p>
+            </div>
+          </SoftCard>
+        )}
+
         {/* Hero: this week with baby */}
-        <Reveal delay={0.08} as="section" className="relative overflow-hidden rounded-[32px] bg-gradient-to-br from-rose-soft via-peach-soft to-surface-card p-gutter-lg lg:p-section cl-soft-shadow border border-outline-variant/60">
+        {h.stage === "pregnant" && <Reveal delay={0.08} as="section" className="relative overflow-hidden rounded-[32px] bg-gradient-to-br from-rose-soft via-peach-soft to-surface-card p-gutter-lg lg:p-section cl-soft-shadow border border-outline-variant/60">
           <div className="flex items-center gap-gutter-sm lg:grid lg:grid-cols-2 lg:gap-section">
             <div className="flex-1 flex flex-col gap-3 lg:gap-gutter-md min-w-0">
               <span className="font-label text-label-lg text-primary flex items-center gap-2">
@@ -79,11 +91,11 @@ export default async function MotherHomePage() {
               <BabyOrb size="lg" />
             </div>
           </div>
-        </Reveal>
+        </Reveal>}
 
         {/* Countdown • call • kicks */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-gutter-md lg:gap-gutter-lg">
-          <SoftCard delay={0.16} className="flex items-center gap-gutter-md">
+          {h.stage === "pregnant" && <SoftCard delay={0.16} className="flex items-center gap-gutter-md">
             <ProgressRing value={j.progress} size={104}>
               <span className="font-headline text-headline-md text-dark-wine tabular-nums">
                 <CountUp value={Math.round(j.progress * 100)} />%
@@ -97,20 +109,20 @@ export default async function MotherHomePage() {
                 <i className="bi bi-hourglass-split" aria-hidden="true" /> <CountUp value={j.daysToGo} /> days to go
               </span>
             </div>
-          </SoftCard>
+          </SoftCard>}
 
           <SoftCard delay={0.22} className="!bg-rose-soft flex items-center justify-between gap-3">
             <div className="flex flex-col gap-1">
               <span className="font-label text-label-md text-dark-wine">Upcoming CareLine call</span>
               <span className="font-headline text-headline-md text-dark-wine">{h.upcomingCall.when}</span>
-              <span className="text-body-sm text-on-soft-blush">{h.upcomingCall.phoneHint} — no internet needed.</span>
+              <span className="text-body-sm text-on-soft-blush">{h.upcomingCall.phoneHint}</span>
             </div>
             <IconBadge icon="telephone-fill" />
           </SoftCard>
 
-          <Reveal delay={0.28} className="sm:col-span-2 lg:col-span-1">
+          {h.stage === "pregnant" && <Reveal delay={0.28} className="sm:col-span-2 lg:col-span-1">
             <KickCounter compact />
-          </Reveal>
+          </Reveal>}
         </div>
 
         {/* Next checkup bar */}

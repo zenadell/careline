@@ -13,7 +13,7 @@
 > - No screen sends anybody to 112 any more: CareLine is the emergency line. The mother has **I need help now** (`HelpNow`, `/mother/call/help`) and sees live what is being done for her.
 > - New family screen for her husband or guardian: `/family` and `/family/login`. It rings when she cannot come by herself.
 > - Alerts show "Take charge now" when nobody is bringing her, which hospital she was sent to, and cases sent over by another facility.
-> - Patient page: "Her Phone" (confirm the number, give her or her husband a sign-in code). SMS is optional.
+> - Patient page: "Her Phone" (is the number confirmed?). Mothers make their own account at `/mother/signup` and sign in with an SMS code; the clinic never handles codes.
 > - Settings: where the facility is, so CareLine can find the nearest one.
 > - Alert page: what she said (how strong, still there, since when), every step CareLine took with its time, and what her family was told. It updates itself while her family is being called (`KeepFresh`).
 > - Family page: after a call or a missed call it keeps showing who needs them, what she told CareLine (only if they picked up) and where to take her.

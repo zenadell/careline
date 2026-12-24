@@ -231,7 +231,7 @@ function motherLogin() {
     wrap.replaceChildren(step2);
   }) }, field("Your phone number", "phone", { required: true, value: "08000000001" }),
   h("button", { class: "btn" }, "Send me a code"),
-  h("p", { class: "muted" }, "The mother portal is optional: every mother still gets CareLine calls without it."));
+  h("p", { class: "muted" }, "A new number has no account yet: use the website to make one."));
   wrap.append(step1);
   return wrap;
 }

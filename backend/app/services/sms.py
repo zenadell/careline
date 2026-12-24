@@ -23,8 +23,15 @@ transport: httpx.AsyncBaseTransport | None = None  # the tests put their own Twi
 state = {"sent": 0, "last_error": None}
 
 
+TOO_MANY = 60203  # Twilio's own limit for one phone: five codes in ten minutes
+
+
 class SmsError(Exception):
     """The message was not accepted, or Twilio could not be reached."""
+
+    def __init__(self, why: str, code: int | None = None) -> None:
+        super().__init__(why)
+        self.code = code
 
 
 def can_send_codes() -> bool:
@@ -35,10 +42,6 @@ def can_send_codes() -> bool:
 def is_demo_number(phone: str | None) -> bool:
     """The made-up numbers of the demo patients and clinics (+234 800 000 0xxx). No SMS and no call can reach them."""
     return (phone or "").startswith("+2348000000")
-
-
-def sends_code_to(phone: str | None) -> bool:
-    return can_send_codes() and not is_demo_number(phone)
 
 
 def can_send_alerts(clinic_phone: str | None) -> bool:
@@ -56,15 +59,22 @@ async def _post(url: str, data: dict[str, str]) -> httpx.Response:
     if r.status_code >= 400 and r.status_code != 404:
         # Twilio's own error number only: its text can repeat the phone number.
         code = r.json().get("code") if "json" in r.headers.get("content-type", "") else None
-        raise SmsError(f"Twilio error {code or r.status_code}")
+        raise SmsError(f"Twilio error {code or r.status_code}", code)
     return r
 
 
 async def send_code(phone: str) -> None:
+    """She waits for this, so that her page can say at once if no SMS can go to her number."""
     sid = get_settings().twilio_verify_sid
-    r = await _post(f"https://verify.twilio.com/v2/Services/{sid}/Verifications", {"To": phone, "Channel": "sms"})
-    if r.status_code == 404:
-        raise SmsError("the Verify service was not found")
+    try:
+        r = await _post(f"https://verify.twilio.com/v2/Services/{sid}/Verifications", {"To": phone, "Channel": "sms"})
+        if r.status_code == 404:
+            raise SmsError("the Verify service was not found")
+    except SmsError as e:
+        state["last_error"] = str(e)
+        raise
+    state["sent"] += 1
+    state["last_error"] = None
 
 
 async def code_is_right(phone: str, code: str) -> bool:
@@ -92,10 +102,6 @@ async def _try(send: Awaitable[None], phone: str) -> bool:
     state["sent"] += 1
     state["last_error"] = None
     return True
-
-
-def code_soon(db: AsyncSession, phone: str) -> None:
-    after_commit(db, lambda: _try(send_code(phone), phone))
 
 
 def alert_soon(db: AsyncSession, notification: Notification, clinic_phone: str, body: str) -> None:

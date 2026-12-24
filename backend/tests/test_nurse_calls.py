@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from app.services import nurse_calls, scheduler, voice_line, webcall
-from tests.conftest import new_patient_body
+from tests.conftest import by_sms, new_patient_body
 
 H, M, PHONE = "/api/v1/hospital", "/api/v1/mother", "/api/v1/hospital/phone"
 HER, NURSE = webcall.HER, webcall.NURSE
@@ -49,9 +49,8 @@ async def kemi(nurse, client):
     """A patient, signed in on her own phone."""
     phone = f"+23480355700{next(numbers)}"
     pid = (await nurse.post(f"{H}/patients", new_patient_body(full_name="Kemi Rings", phone=phone))).json()["id"]
-    code = (await nurse.post(f"{H}/patients/{pid}/sign-in-code", {"who": "patient"})).json()["code"]
     m = client()
-    await m.post(f"{M}/otp/verify", {"phone": phone, "code": code}, csrf=False)
+    await by_sms(m, phone)
     m.id = pid
     return m
 
