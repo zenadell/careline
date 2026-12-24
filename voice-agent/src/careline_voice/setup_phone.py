@@ -50,27 +50,26 @@ def _lk() -> api.LiveKitAPI:
     return api.LiveKitAPI(v["LIVEKIT_URL"], v["LIVEKIT_API_KEY"], v["LIVEKIT_API_SECRET"])
 
 
-async def _answer_with(lk: api.LiveKitAPI, trunk_ids: list[str], here: bool) -> tuple[str, str]:
+async def _answer_with(lk: api.LiveKitAPI, trunk_ids: list[str], here: bool) -> str:
     """The rule: every call to the number gets its own room, and this agent in it."""
     for old in (await lk.sip.list_dispatch_rule(api.ListSIPDispatchRuleRequest())).items:
         if old.name == RULE_NAME:
             await lk.sip.delete_dispatch_rule(api.DeleteSIPDispatchRuleRequest(sip_dispatch_rule_id=old.sip_dispatch_rule_id))
     agent = api.RoomAgentDispatch(agent_name=AGENT_NAME) if here else \
         api.RoomAgentDispatch(agent_name=SERVER, metadata=json.dumps({"phone": True}))
-    rule = await lk.sip.create_dispatch_rule(api.CreateSIPDispatchRuleRequest(
+    await lk.sip.create_dispatch_rule(api.CreateSIPDispatchRuleRequest(
         name=RULE_NAME, trunk_ids=trunk_ids,
         rule=api.SIPDispatchRule(dispatch_rule_individual=api.SIPDispatchRuleIndividual(room_prefix=ROOMS)),
         room_config=api.RoomConfiguration(agents=[agent])))
-    return rule.sip_dispatch_rule_id, agent.agent_name
+    return agent.agent_name
 
 
 async def incoming(here: bool = False) -> None:
-    """A number rented from LiveKit has no trunk of ours. It is given the rule by its own id."""
+    """A number rented from LiveKit has no trunk of ours: a rule without a trunk answers it by itself."""
     async with _lk() as lk:
-        rule, agent = await _answer_with(lk, [], here)
-    print(f"calls will be answered by agent '{agent}'. Two things are left:\n"
-          f"1. lk number list, then: lk number update --id <the number's id> --sip-dispatch-rule-id {rule}\n"
-          "2. In the backend's settings: CARELINE_TELEPHONY=incoming and CARELINE_PHONE_NUMBER=<the number>")
+        agent = await _answer_with(lk, [], here)
+    print(f"calls to every number of this LiveKit project are answered by agent '{agent}'. One thing is left, in the backend's settings:\n"
+          "CARELINE_TELEPHONY=incoming and CARELINE_PHONE_NUMBER=<the number>")
 
 
 async def setup(here: bool = False) -> None:
@@ -101,7 +100,7 @@ async def setup(here: bool = False) -> None:
             await lk.sip.update_inbound_trunk_fields(inbound.sip_trunk_id, numbers=[number])
             print("updated inbound trunk")
 
-        _, agent = await _answer_with(lk, [inbound.sip_trunk_id], here)
+        agent = await _answer_with(lk, [inbound.sip_trunk_id], here)
         print(f"calls to {number} are answered by agent '{agent}'")
 
     print("\nDone. Two things are left:\n"
