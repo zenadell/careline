@@ -21,6 +21,22 @@ Four parts. Only the website can be reached from the internet.
 5. Open the address. The demo nurse signs in with `CARELINE_DEMO_PASSWORD` from `.env.live`; Amaka signs in with the code from her
    patient page. For yourself: `python -m app.cli create-admin --email … --name …` in the backend's shell.
 
+Live since 24 December 2026: https://website-production-c69b4d8d.up.railway.app (Railway project `careline`, Amsterdam).
+
+## A new version
+
+Upload only what is committed, never the working folder: it holds the keys.
+
+```bash
+mkdir -p /tmp/careline-live && git archive HEAD backend frontend | tar -x -C /tmp/careline-live && cd /tmp/careline-live
+railway link --project careline
+railway up ./backend --path-as-root --service backend --ci
+railway up ./frontend --path-as-root --service website --ci
+```
+
+A new backend interrupts nothing for long: it goes back into the calls that are running. The voice agent has its own `voice-agent/deploy.sh`.
+Set a secret with `railway variable set NAME --stdin --service backend`, so that it does not end up in the shell's history.
+
 `CARELINE_ENV=prod` refuses to start with a development key, a test console, plain-text call logs or cookies without https.
 
 ## SMS codes (optional)
