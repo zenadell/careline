@@ -401,6 +401,16 @@ def is_mild(text: str) -> bool:
     return not _STRONG.search(rest) and (rest != text or bool(_MILD.search(rest)))
 
 
+_HER_BODY = ("severe_headache", "blurred_vision", "severe_abdominal_pain", "vaginal_bleeding", "fever", "swelling_face_hands", "missed_medicine")
+
+
+def _about_something_else(code: str, answer: str) -> bool:
+    """"Does your head pain you?" - "My eyes is clear. It's very clear." On 24 December, 18:50, that "very" was a severe headache."""
+    first = next(iter(_clauses(answer)), "")
+    return not _re(SIGNS[code].asked).search(answer) and any(
+        _re(SIGNS[c].asked).search(first) for c in _HER_BODY if c != code and SIGNS[c].asked != SIGNS[code].asked)
+
+
 def _judge(code: str, question: str, answer: str) -> list[Problem | str]:
     """What her answer says about the symptom she was asked about: a problem, or the code of something that is fine."""
     if not (answer := _without_herself(code, answer)):
@@ -418,6 +428,8 @@ def _judge(code: str, question: str, answer: str) -> list[Problem | str]:
     fine = denied or any(_FINE.search(c) or sign.fine and _re(sign.fine).search(c) for c in clauses if not _DENIES.search(c))
     if _MUST_GO.search(answer) or _WAIT.search(answer) and not (yes or no or fine):
         return []  # that was no answer
+    if not (yes or no) and _about_something_else(code, answer):
+        return []  # nor was that. What she says about the other thing is noted all the same
     if not fine and (either_or and len(clauses) == 1 or answer.endswith("?") and len(answer.split()) < 5):
         return unsure  # "Clear, or blurry?" - "Yes."
     if len(answer.split()) <= 3 and not (yes or no or fine or _ANY_ANSWER.search(answer) or _re(sign.asked or sign.told).search(answer)):

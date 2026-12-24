@@ -189,6 +189,19 @@ def test_a_repeated_word_or_a_question_is_no_danger_sign(ask, question, answer, 
     assert short(ask(question, answer)) == expected
 
 
+@pytest.mark.parametrize("answer, problems, fine", [
+    ("My eyes is clear. It's very clear.", [], []),  # 24 December, 18:50: it was written down as a severe headache
+    ("My eyes are very blurry.", ["blurred_vision"], []),  # with a headache nobody had, this was a red alert
+    ("My body is very hot.", ["fever"], []),
+    ("No, my eyes are very clear.", [], ["severe_headache"]),
+    ("Very strong.", ["severe_headache"], []),
+    ("Since yesterday, and my body is hot.", ["severe_headache", "fever"], []),
+])
+def test_an_answer_about_something_else(answer, problems, fine):
+    notes = take_notes([("said", "Tell me now, head dey pain you?"), ("heard", answer)])
+    assert ([p.code for p in notes.problems], notes.fine) == (problems, fine)
+
+
 def test_a_newborn_on_the_emergency_line(ask):
     assert short(ask("What happened?", "My baby is not breathing!", who=None))["baby_breathing_problem"] == "yes"
     assert "baby_convulsions" in short(ask("What happened?", "The baby is convulsing.", who=None))
