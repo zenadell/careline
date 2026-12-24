@@ -3,8 +3,8 @@
 The code comes from her clinic. She stands at the desk, the nurse sees that the number really rings her phone, and gives her a
 sign-in code. She needs no account anywhere, and CareLine needs no SMS company. It works until the clinic gives her a new one.
 
-With an SMS sender (CARELINE_TWILIO_*) she can also get a one-time code by SMS. Outside production, the made-up numbers of the
-demo patients show their one-time code on the screen."""
+With an SMS sender (CARELINE_TWILIO_*) she gets a one-time code by SMS, and the clinic's code is only for when none arrives. No page
+shows her the code. Outside production the answer to a made-up demo number carries it, for the tests and the test console."""
 
 from __future__ import annotations
 
@@ -51,8 +51,8 @@ async def ask(db: AsyncSession, request: Request, portal: str, phone: str) -> di
     s, idx = get_settings(), phone_index(phone)
     limiter.check(f"otp-ip:{client_ip(request)}", 10, 600)
     limiter.check(f"otp-phone:{idx}", 3, 600)
-    by_sms = sms.can_send_codes() and not sms.is_demo_number(phone)
-    out = {"by_sms": by_sms, "message": "If this number is registered with a CareLine facility, a code has been sent." if by_sms else
+    by_sms = sms.sends_code_to(phone)
+    out = {"by_sms": by_sms, "message": "If your clinic registered this number, a code is on its way to it by SMS." if by_sms else
            "Enter the sign-in code your clinic gave you."}
     if (await db.execute(text(KNOWN[portal]), {"i": idx})).scalar_one() == 0:
         return out

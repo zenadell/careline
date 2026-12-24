@@ -41,8 +41,9 @@ Set a secret with `railway variable set NAME --stdin --service backend`, so that
 
 ## SMS codes (optional)
 
-Twilio > Verify gives three values: Account SID, Auth Token, and the Verify Service SID (`VA…`). A free trial sends only to numbers that
-are verified there. To send to every patient the account must be upgraded and Twilio must approve its customer profile. Without SMS the
+Twilio > Verify gives three values: Account SID, Auth Token, and the Verify Service SID (`VA…`). No phone number has to be
+bought for it. In Verify > Settings > Geo permissions the country (Nigeria) must be allowed for SMS. A free trial sends only to numbers that
+are verified there; the number used to sign up is verified already. To send to every patient the account must be upgraded and Twilio must approve its customer profile. Without SMS the
 clinic gives the code.
 
 ## A phone line (optional)

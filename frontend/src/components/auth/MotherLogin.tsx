@@ -10,7 +10,7 @@ import { openFresh } from "@/lib/openFresh";
 /** Sign-in with a phone number and the code from the clinic, or by SMS if the platform sends them. For mothers and their family. */
 export function MotherLogin({ next, reason, portal = "mother" }: { next: string; reason?: string; portal?: PhonePortal }) {
   const [phone, setPhone] = useState("");
-  const [sent, setSent] = useState<{ message: string; devCode?: string } | null>(null);
+  const [sent, setSent] = useState<{ message: string; bySms: boolean; again: number } | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,6 +26,12 @@ export function MotherLogin({ next, reason, portal = "mother" }: { next: string;
       setBusy(false);
     }
   };
+
+  const ask = (again: number) =>
+    run(async () => {
+      const res = await requestOtp(portal, phone.trim());
+      setSent({ message: res.message, bySms: res.by_sms, again });
+    });
 
   return (
     <div className="w-full flex flex-col gap-4">
@@ -44,10 +50,7 @@ export function MotherLogin({ next, reason, portal = "mother" }: { next: string;
             className="flex flex-col gap-4"
             onSubmit={(e) => {
               e.preventDefault();
-              run(async () => {
-                const res = await requestOtp(portal, phone.trim());
-                setSent({ message: res.message, devCode: res.dev_code });
-              });
+              ask(0);
             }}
           >
             <AuthField
@@ -81,11 +84,6 @@ export function MotherLogin({ next, reason, portal = "mother" }: { next: string;
             }}
           >
             <p className="text-body-md text-on-surface">{sent.message}</p>
-            {sent.devCode && (
-              <p className="p-3 rounded-2xl bg-peach-soft text-on-surface text-body-sm">
-                This is a made-up demo number, so here is its code: <strong className="font-mono text-mono-md">{sent.devCode}</strong>
-              </p>
-            )}
             <AuthField
               label="6-digit code"
               code
@@ -101,6 +99,18 @@ export function MotherLogin({ next, reason, portal = "mother" }: { next: string;
             <AuthButton busy={busy} icon="lock_open">
               {busy ? "Checking…" : "Open my CareLine"}
             </AuthButton>
+            {sent.bySms && (
+              <p className="text-body-sm text-text-secondary text-center">
+                No SMS after a minute?{" "}
+                {sent.again < 2 ? (
+                  <button type="button" disabled={busy} onClick={() => { setCode(""); ask(sent.again + 1); }} className="font-label text-primary">
+                    Send it again
+                  </button>
+                ) : (
+                  "Your clinic can give you a code."
+                )}
+              </p>
+            )}
             <button type="button" onClick={() => { setSent(null); setCode(""); setError(null); }} className="font-label text-label-md text-primary self-center">
               Use a different number
             </button>

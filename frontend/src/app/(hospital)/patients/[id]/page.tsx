@@ -114,7 +114,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
           </article>
 
           {me.permissions.includes("patients:write") && (
-            <PhoneAccess patientId={p.id} phone={p.phone} checked={p.phoneChecked} contact={p.emergencyContact.name === "—" ? undefined : p.emergencyContact.name.split(" ")[0]} />
+            <PhoneAccess patientId={p.id} phone={p.phone} checked={p.phoneChecked} bySms={p.codeBySms} contact={p.emergencyContact.name === "—" ? undefined : p.emergencyContact.name.split(" ")[0]} />
           )}
 
           <article className={card}>

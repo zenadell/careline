@@ -37,6 +37,10 @@ def is_demo_number(phone: str | None) -> bool:
     return (phone or "").startswith("+2348000000")
 
 
+def sends_code_to(phone: str | None) -> bool:
+    return can_send_codes() and not is_demo_number(phone)
+
+
 def can_send_alerts(clinic_phone: str | None) -> bool:
     s = get_settings()
     return bool(s.twilio_account_sid and s.twilio_auth_token and s.twilio_from) and not is_demo_number(clinic_phone)

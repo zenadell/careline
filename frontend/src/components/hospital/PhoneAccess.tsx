@@ -11,9 +11,9 @@ import { errorMessage } from "@/lib/api/errors";
 
 /**
  * Is this really her number? The nurse rings it while she is at the desk. And the codes with which she, and the person
- * CareLine rings for her, sign in on their own phones. No SMS company is needed for either.
+ * CareLine rings for her, sign in on their own phones: by SMS where CareLine can send it, otherwise from the nurse.
  */
-export function PhoneAccess({ patientId, phone, checked, contact }: { patientId: string; phone: string; checked?: string; contact?: string }) {
+export function PhoneAccess({ patientId, phone, checked, bySms, contact }: { patientId: string; phone: string; checked?: string; bySms?: boolean; contact?: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [given, setGiven] = useState<{ name: string; phone: string; code: string; page: string } | null>(null);
@@ -63,7 +63,11 @@ export function PhoneAccess({ patientId, phone, checked, contact }: { patientId:
         </div>
       )}
       <div className="flex flex-col gap-2 pt-3 border-t border-outline-variant">
-        <p className="text-body-sm text-text-secondary">A code to sign in to CareLine on their own phone. Write it on her card: it keeps working until you give a new one.</p>
+        <p className="text-body-sm text-text-secondary">
+          {bySms
+            ? "Their sign-in code comes to their own phone by SMS. Only if no SMS arrives, give a code here:"
+            : "A code to sign in to CareLine on their own phone. Write it on her card: it keeps working until you give a new one."}
+        </p>
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={busy} onClick={() => give("patient")} className={button.small}>
             Code for her

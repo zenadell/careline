@@ -205,6 +205,7 @@ export function mapPatientDetail(d: BPatientDetail, facility: string, staffNames
     language: languageLabel(p.language),
     consent,
     phoneChecked: p.phone_checked_at ? fmtDateTime(p.phone_checked_at) : undefined,
+    codeBySms: p.code_by_sms && (!ec || ec.code_by_sms),
     consentFlags: d.consent,
     facility,
     emergencyContact: ec ? { name: ec.name, relationship: ec.relationship, phone: ec.phone } : { name: "—", relationship: "", phone: "—" },

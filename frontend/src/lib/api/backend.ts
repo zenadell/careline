@@ -290,6 +290,7 @@ export interface BPatientDetail {
     status: "active" | "inactive";
     assigned_to: string | null;
     phone_checked_at: string | null;
+    code_by_sms: boolean;
   };
   pregnancies: {
     id: string;
@@ -301,7 +302,7 @@ export interface BPatientDetail {
     delivery_date: string | null;
     gestational_weeks: number | null;
   }[];
-  emergency_contacts: { name: string; relationship: string; phone: string; language: BLanguage }[];
+  emergency_contacts: { name: string; relationship: string; phone: string; language: BLanguage; code_by_sms: boolean }[];
   consent: Partial<Record<"data_processing" | "automated_calls" | "sms" | "call_recording", boolean>>;
   appointments: { id: string; kind: "anc" | "pnc"; contact_number: number; gestational_week: number | null; date: string; time: string | null; status: "scheduled" | "attended" | "missed" | "cancelled" }[];
   follow_ups: BFollowUp[];

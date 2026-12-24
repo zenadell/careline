@@ -49,7 +49,7 @@ export const registerFacility = (input: FacilitySignupInput) => call<unknown>("P
 /* ---------- Signing in with a phone number: the mother, and the person CareLine rings for her ---------- */
 
 export type PhonePortal = "mother" | "family";
-export const requestOtp = (portal: PhonePortal, phone: string) => call<{ message: string; by_sms: boolean; dev_code?: string }>("POST", `/${portal}/otp/request`, { phone });
+export const requestOtp = (portal: PhonePortal, phone: string) => call<{ message: string; by_sms: boolean }>("POST", `/${portal}/otp/request`, { phone });
 export const verifyOtp = (portal: PhonePortal, phone: string, code: string) => call<{ ok: true }>("POST", `/${portal}/otp/verify`, { phone, code });
 export const phoneLogout = (portal: PhonePortal) => call<{ ok: true }>("POST", `/${portal}/logout`);
 

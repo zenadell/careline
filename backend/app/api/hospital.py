@@ -51,7 +51,7 @@ from ..schemas import (
 )
 from ..security import ROLE_PERMISSIONS, Principal, client_ip, hospital_user, new_password, require, reset_password
 from ..services import appointments as visits
-from ..services import audit, call_settings, case_report, clinical, reports, scheduler, sign_in, voice_line
+from ..services import audit, call_settings, case_report, clinical, reports, scheduler, sign_in, sms, voice_line
 from ..services import help as getting_help
 from ..services.consent import latest_consent
 from ..services.telephony import on_her_screen
@@ -327,14 +327,14 @@ async def get_patient(patient_id: uuid.UUID, request: Request, p: Principal = De
         "patient": {"id": str(pt.id), "hospital_number": pt.hospital_number, "full_name": pt.full_name,
                     "phone": pt.phone, "date_of_birth": pt.date_of_birth, "language": pt.language,
                     "address": pt.address, "landmark": pt.landmark, "status": pt.status,
-                    "phone_checked_at": pt.phone_checked_at,
+                    "phone_checked_at": pt.phone_checked_at, "code_by_sms": sms.sends_code_to(pt.phone),
                     "assigned_to": str(pt.assigned_to) if pt.assigned_to else None},
         "pregnancies": [{"id": str(g.id), "lmp": g.lmp, "edd": g.edd, "status": g.status, "gravida": g.gravida,
                          "parity": g.parity, "delivery_date": g.delivery_date,
                          "gestational_weeks": preg.gestational_weeks(g.lmp, _today()) if g.status == "active" else None}
                         for g in pgs],
         "emergency_contacts": [{"name": c.name, "relationship": c.relationship, "phone": c.phone,
-                                "language": c.language} for c in contacts],
+                                "language": c.language, "code_by_sms": sms.sends_code_to(c.phone)} for c in contacts],
         "no_phone_line": on_her_screen(pt.phone),  # their calls are answered on /mother and /family
         "consent": current_consent,
         "appointments": [{"id": str(a.id), "kind": a.kind, "contact_number": a.contact_number,

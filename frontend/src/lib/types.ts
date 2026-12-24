@@ -76,6 +76,8 @@ export interface Patient {
   consent: string;
   /** When it was seen that this number rings her phone. */
   phoneChecked?: string;
+  /** She and the person CareLine rings for her get their sign-in code by SMS. */
+  codeBySms?: boolean;
   consentFlags?: Partial<Record<"data_processing" | "automated_calls" | "sms" | "call_recording", boolean>>;
   facility: string;
   distanceFromFacility?: string;

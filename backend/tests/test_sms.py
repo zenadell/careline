@@ -61,6 +61,10 @@ def twilio(monkeypatch):
 async def test_her_code_comes_by_sms_and_never_on_the_screen(nurse, client, twilio, caplog):
     r = await nurse.post("/api/v1/hospital/patients", new_patient_body(full_name="Code Mother", phone=PHONE))
     assert r.status_code == 201, r.text
+    shown = (await nurse.get(f"/api/v1/hospital/patients/{r.json()['id']}")).json()
+    assert shown["patient"]["code_by_sms"] is True and [c["code_by_sms"] for c in shown["emergency_contacts"]] == [True]
+    amaka = (await nurse.get(f"/api/v1/hospital/patients/{await find_patient(nurse, 'Amaka')}")).json()["patient"]
+    assert amaka["code_by_sms"] is False  # a made-up number: no SMS can reach it
     c = client()
     r = await c.post(f"{M}/request", {"phone": "0803 123 4567"}, csrf=False)
     await twilio.was_asked(1)
