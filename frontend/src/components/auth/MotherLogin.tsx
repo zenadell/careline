@@ -7,6 +7,7 @@ import { getClinics, requestOtp, signUpMother, verifyOtp, type PhonePortal } fro
 import { ApiError, errorMessage } from "@/lib/api/errors";
 import { openFresh } from "@/lib/openFresh";
 import { AuthButton, AuthField, AuthSelect } from "./AuthField";
+import { useStraightIn } from "./useStraightIn";
 
 const RELATIONS = ["Husband", "Mother", "Sister", "Brother", "Friend", "Neighbour", "Other"];
 const SEND_AGAIN_AFTER = 30; // seconds
@@ -23,6 +24,7 @@ const NO_NUMBER = "Type your whole number, like 0803 123 4567.";
  * own account: first the form, then the code. If she signs in with a number that has no account yet, she fills in the form after the code.
  */
 export function MotherLogin({ next, reason, portal = "mother", isNew = false }: { next: string; reason?: string; portal?: PhonePortal; isNew?: boolean }) {
+  useStraightIn(portal);
   const [step, setStep] = useState<"start" | "code" | "details">("start");
   const [phone, setPhone] = useState("");
   const [details, setDetails] = useState(EMPTY);

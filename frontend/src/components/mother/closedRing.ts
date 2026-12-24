@@ -1,9 +1,10 @@
 import { ringKey, ringThisPhone, type PhonePortal } from "@/lib/api/actions";
+import { onIphone } from "./iphone";
 
 /** Ringing this phone while the CareLine page is closed: a notification, shown by public/sw.js. The backend sends it (services/push.py). */
 
-/** `iphone`: Safari rings no website that is closed. `no`: this browser cannot, or the page has no secure address. */
-export type ClosedRing = "on" | "off" | "blocked" | "iphone" | "no";
+/** `add`: an iPhone, which needs CareLine on its Home Screen first. `old`: it has that, and iOS is older than 16.4. `no`: this browser cannot. */
+export type ClosedRing = "on" | "off" | "blocked" | "add" | "old" | "no";
 
 const can = () => window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
@@ -17,7 +18,9 @@ async function tell(portal: PhonePortal, sub: PushSubscription, show: boolean) {
 
 /** Is it on? If it is, the backend hears it again: this may be a new sign-in on the same phone. */
 export async function closedRing(portal: PhonePortal): Promise<ClosedRing> {
-  if (!can()) return /iPhone|iPad|iPod/.test(navigator.userAgent) ? "iphone" : "no";
+  const iphone = onIphone();
+  if (iphone === "tab") return "add";
+  if (!can()) return iphone ? "old" : "no";
   if (Notification.permission === "denied") return "blocked";
   const sub = await (await navigator.serviceWorker.register("/sw.js")).pushManager.getSubscription();
   if (Notification.permission !== "granted" || !sub) return "off";
@@ -39,6 +42,6 @@ export async function ringWhenClosed(portal: PhonePortal): Promise<ClosedRing> {
 /** The page is open and rings by itself now. */
 export async function clearNotifications() {
   if (!can()) return;
-  const shown = await (await navigator.serviceWorker.getRegistration("/sw.js"))?.getNotifications({ tag: "careline" });
+  const shown = await (await navigator.serviceWorker.getRegistration("/sw.js"))?.getNotifications();
   shown?.forEach((n) => n.close());
 }

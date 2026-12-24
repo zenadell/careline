@@ -50,8 +50,8 @@ Auth Token, and the Verify Service SID (`VA…`). No phone number has to be boug
 
 Her family needs no code: she sends them a link from her own phone.
 
-`CARELINE_SITE_URL` is the address of the website. A phone that has said yes is rung also while its CareLine page is closed (Android and computers;
-an iPhone rings only while the page is open), and the browser makers' push services want to know who is sending.
+`CARELINE_SITE_URL` is the address of the website. A phone that has said yes is rung also while its CareLine page is closed (on an
+iPhone only after CareLine was added to the Home Screen, iOS 16.4 or newer), and the browser makers' push services want to know who is sending.
 
 `CARELINE_SMS_CODES_PER_DAY` (200) stops sending when somebody tries to run up the bill. The made-up demo numbers
 (+234 800 000 0xxx) never get an SMS: they open with `CARELINE_DEMO_CODE`.

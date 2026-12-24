@@ -9,7 +9,7 @@ export default function FamilyJoinPage() {
       scene="mother"
       title="She chose you"
       subtitle="You are the one CareLine calls if she needs help"
-      footer={<p>You need no code and no password. Keep the page open after this: it is what rings.</p>}
+      footer={<p>You need no code and no password.</p>}
     >
       <FamilyJoin />
     </AuthSplit>
