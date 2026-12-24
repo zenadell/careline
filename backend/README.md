@@ -22,12 +22,56 @@ uv run uvicorn app.main:create_app --factory --port 8000
 Open **http://localhost:8000/console**, the test console for every core feature. Demo accounts (password
 `CareLine-Demo-2026!`): `nurse.abakpa@demo.careline.ng`, `admin.abakpa@demo.careline.ng`,
 `nurse.bodija@demo.careline.ng` (a different hospital), `admin@demo.careline.ng` (platform admin, sets up MFA on
-first sign-in). Mother portal: phone `08000000001`; the code is shown on screen in development.
+first sign-in), `nurse.nsukka@demo.careline.ng` (a hospital in another town, for the nearest-hospital story).
+Mother: `/mother/login`, phone `08000000001`. Her husband: `/family/login`, phone `08000000002`. For these made-up numbers
+the code is shown on the screen; for a real number the clinic gives it, from the patient page.
 
-Demo flow: Patients → Amaka → **Call now** → Calls → **Answer as patient** → tick severe headache + blurred vision →
-**Finish call** → Alert centre shows RED with the reasons, a family call is queued → open it → Acknowledge → Resolve.
+Demo flow: Patients → Amaka → **Call now** → Calls → **Answer with a form** → tick severe headache + blurred vision →
+**Finish call** → Alert centre shows RED with the reasons → open it → Acknowledge → Resolve.
+
+### What happens when a mother is in danger
+
+CareLine is the emergency line; nobody is sent to another number. `app/services/help.py`:
+
+0. A headache, blurry eyes, swelling or belly pain can be small. The rules engine first asks how strong it is, if it is there right now
+   and since when (`ask_first`, at most 4 questions, 3 minutes). Nobody is alerted or rung before that. If she hangs up, it is decided
+   with what is known, and what is not known counts as the worse. Bleeding, fits, fainting and the like wait for nothing.
+1. The rules engine says red. Her clinic is alerted at once, and the agent asks: can you come by yourself now?
+2. **Yes:** she is told which hospital. Her own if she is near it, otherwise the nearest one on CareLine (`places.py`): from
+   where she says she is, else the position she shared, else her registered address.
+3. **No:** CareLine rings her husband or guardian, says what is wrong and where to take her. If she never answers the
+   question, this happens by itself after 3 minutes or when the call ends. She stays on the line and hears what really happens: that it
+   rings, that he picked up, that he said yes. If she calls twice, he is rung once, about the newer call.
+4. **He does not pick up (60 seconds) or cannot come:** the staff get "Take charge now" at the top of their alerts, and
+   CareLine keeps ringing him until a nurse has the case.
+5. **Another hospital is nearer:** it gets the case with what she said, her age, weeks, language and phone numbers, and nothing else
+   of her record. When it takes the case, her own clinic sees that.
+
+It cannot send an ambulance, and it knows only hospitals that are on CareLine and have set where they are.
 
 Other commands: `scripts/dev-db.sh stop|status|reset`, `uv run python -m app.cli create-admin`, `uv run pytest`.
+
+### Talk to the AI over the internet (no phone line needed)
+
+1. Put the `CARELINE_LIVEKIT_*` values in `.env` and keep `CARELINE_TELEPHONY=simulated`.
+2. Choose where the voice agent runs, in the admin portal under **Call settings**:
+   - **LiveKit's server** (upload it once with `../voice-agent/deploy.sh`): the best sound. This backend may stay on a laptop:
+     it only dials out, and nothing on it is opened to the internet (`app/services/voice_line.py`).
+   - **This computer**, the spare. In `../voice-agent`, with `GOOGLE_API_KEY` and `CARELINE_BACKEND=http` set:
+     `uv run python -m careline_voice.worker dev`.
+3. Run the frontend (`../frontend`). In one tab sign in as the clinic (`/login`), in another as the mother
+   (`/mother/login`, phone `08000000001`). They are separate sign-ins, so both stay open in one browser.
+4. Clinic: open Amaka → **Call now**. Mother: her screen rings → **Answer**, allow the microphone, and talk.
+   When the call ends, the clinic sees the transcript, symptoms and alert.
+
+The husband has his own screen: `/family/login`, phone `08000000002`. It rings when she has a danger sign and cannot come.
+The mother can start the emergency call herself: **I need help now** on her home page.
+
+It is the same agent, rules and alerts as a phone call; only the ringing differs. Once a phone line is
+connected, the mother's own phone rings and her screen no longer does.
+
+Nobody picked up? The call ends after the ringing time in **Call settings** and is tried again later. The same page pauses
+all automatic calls; **Call now** and family alerts after a danger sign still ring.
 
 ### Real phone calls
 
@@ -51,7 +95,7 @@ Set `CARELINE_TELEPHONY=livekit` and the `CARELINE_LIVEKIT_*` values in `.env`, 
 
 ## Tests
 
-`uv run pytest`: 67 tests against a real PostgreSQL test database (`careline_test`, rebuilt on each run). They
+`uv run pytest`: 128 tests against a real PostgreSQL test database (`careline_test`, rebuilt on each run). They
 cover tenant isolation, encryption at rest, auth, lockout, MFA, CSRF, roles, audit tampering, the full demo
 scenario, consent, delivery, admin approval, mother OTP, the voice API and the rules engine.
 
@@ -63,8 +107,8 @@ app/security.py        sessions, CSRF, roles, MFA gate, rate limits
 app/crypto.py          field encryption, blind index, password hashing
 app/models.py          tables
 app/rules/             rules engine (danger signs) and pregnancy dates
-app/services/          clinical workflow, scheduler, telephony, audit
-app/api/               auth, hospital, admin, mother, voice, dev
+app/services/          clinical workflow, the report of a call, incoming phone calls, getting help, nearest hospital, sign-in codes, scheduler, telephony, private line to the voice agent, call settings, audit
+app/api/               auth, hospital, admin, mother, family, voice, dev
 app/static/            test console (vanilla JS, no inline scripts)
 migrations/            schema, row-level security policies, grants, database functions
 ```

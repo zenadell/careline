@@ -9,6 +9,7 @@ requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.29.0",
     "livekit-agents[google,silero]>=1.9.6",
+    "numpy>=2.4",
     "python-dotenv>=1.2.4",
 ]
 
@@ -27,6 +28,7 @@ careline-sim = "careline_voice.simulate:main"
 careline-chat = "careline_voice.chat:main"
 careline-call = "careline_voice.dispatch:main"
 careline-phone = "careline_voice.setup_phone:main"
+careline-log = "careline_voice.call_log:main"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

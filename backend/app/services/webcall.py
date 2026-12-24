@@ -1,0 +1,107 @@
+"""Internet calls: a browser stands in for the phone and talks to the same voice agent.
+
+Used while telephony is 'simulated' (no phone line). With a real line, the patient's phone rings instead."""
+
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..config import get_settings
+from ..db import TenantContext, apply_context
+from ..models import Call
+from . import call_settings, clinical, voice_line
+
+log = logging.getLogger("careline.webcall")
+
+
+def _room_config(place: str, key: str, metadata: dict):
+    """The room of one call, and which voice agent is sent to it. Only the call id leaves the backend: no name, phone number
+    or health data. On LiveKit's server the agent reaches us over a private line."""
+    from livekit import api
+
+    s = get_settings()
+    if not (s.livekit_url and s.livekit_api_key and s.livekit_api_secret):
+        raise HTTPException(503, "Internet calls need the CARELINE_LIVEKIT_* values in backend/.env")
+    name = s.voice_agent_name
+    if place == "server":
+        line = voice_line.open_line(key, metadata.get("call_id", ""))
+        name, metadata = s.voice_server_agent_name, metadata | {"line": line.name}
+    return dict(empty_timeout=200 if place == "server" else 30, departure_timeout=5, max_participants=3,
+                agents=[api.RoomAgentDispatch(agent_name=name, metadata=json.dumps(metadata))])
+
+
+def join_pass(place: str, key: str, metadata: dict) -> dict:
+    """A short-lived pass for one call. If the voice agent is not in the room yet, it is sent there when the browser joins."""
+    from livekit import api
+
+    config, room, s = _room_config(place, key, metadata), f"careline-web-{key}", get_settings()
+    token = (api.AccessToken(s.livekit_api_key, s.livekit_api_secret)
+             .with_identity("web-caller").with_ttl(timedelta(minutes=15))
+             .with_grants(api.VideoGrants(room_join=True, room=room, can_subscribe=True, can_publish_data=False,
+                                          can_publish=True, can_publish_sources=["microphone"]))
+             .with_room_config(api.RoomConfiguration(**config))
+             .to_jwt())
+    return {"url": s.livekit_url, "token": token}
+
+
+async def answer_pass(db: AsyncSession, call: Call) -> dict:
+    if call.provider != "simulated" or call.status != "ringing":
+        raise HTTPException(409, "This call is no longer ringing")
+    place = (await call_settings.load(db)).agent_place
+    return join_pass(place, str(call.id), {"call_id": str(call.id), "web": True})
+
+
+async def send_ahead(call_id: uuid.UUID) -> None:
+    """Her phone rings: the voice agent on LiveKit's server wakes up and gets ready while it does."""
+    from livekit import api
+
+    s, key = get_settings(), str(call_id)
+    try:
+        config = _room_config("server", key, {"call_id": key, "web": True})
+        async with api.LiveKitAPI(s.livekit_url, s.livekit_api_key, s.livekit_api_secret) as lk:
+            await lk.room.create_room(api.CreateRoomRequest(name=f"careline-web-{key}", **config))
+    except Exception as e:  # she can still answer: the agent is then sent when she does
+        log.warning("could not send the voice agent ahead for call %s: %s", call_id, e)
+
+
+# --- the phone of whoever is signed in: the mother's, or her family's ----------------------------------------------------
+# Only while there is no phone line: with a real line their own phone rings and nothing shows on a screen.
+
+async def ringing(db: AsyncSession, call_type: str) -> Call | None:
+    """RLS returns only calls that ring this person."""
+    ring_minutes = (await call_settings.load(db)).ring_minutes
+    return (await db.execute(select(Call).where(
+        Call.call_type == call_type, Call.status == "ringing", Call.provider == "simulated",
+        Call.created_at > datetime.now(timezone.utc) - timedelta(minutes=ring_minutes))
+        .order_by(Call.created_at.desc()).limit(1))).scalar_one_or_none()
+
+
+async def may_ring_now(db: AsyncSession, call: Call | None) -> bool:
+    return call is not None and voice_line.may_ring(call, (await call_settings.load(db)).agent_place)
+
+
+async def answer(db: AsyncSession, call_type: str) -> dict:
+    return await answer_pass(db, await _answerable(db, call_type))
+
+
+async def decline(db: AsyncSession, call_type: str, actor: str) -> None:
+    """Same as not picking up the phone."""
+    call_id, hospital_id = (c := await _answerable(db, call_type)).id, c.hospital_id
+    await apply_context(db, TenantContext(hospital_id=hospital_id, scope="service"))
+    call = await db.get(Call, call_id)
+    await clinical.complete_call(db, call, summary="", transcript=[], outcome="no_answer", actor=actor)
+    voice_line.close(call)
+
+
+async def _answerable(db: AsyncSession, call_type: str) -> Call:
+    call = await ringing(db, call_type)
+    if call is None:
+        raise HTTPException(409, "This call is no longer ringing")
+    return call

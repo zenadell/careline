@@ -2,7 +2,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Icon } from "@/components/ui/Icon";
 import { Pill } from "@/components/ui/Pill";
+import { CaseReportCard } from "@/components/hospital/CaseReportCard";
 import { CallNowButton } from "@/components/hospital/CallNowButton";
+import { PhoneAccess } from "@/components/hospital/PhoneAccess";
 import { AssignWorker } from "@/components/hospital/AssignWorker";
 import { getCurrentUser, getPatient, listAssignableStaff } from "@/lib/api";
 import type { TimelineEvent } from "@/lib/types";
@@ -67,7 +69,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
             <div className={lbl}>Consent Status</div>
             <div className={`text-body-md font-semibold ${p.consent.includes("Recorded") ? "text-on-success-container" : "text-on-warning-container"}`}>{p.consent}</div>
           </div>
-          {canCall && <CallNowButton patientId={p.id} name={p.name} />}
+          {canCall && <CallNowButton patientId={p.id} />}
         </div>
       </section>
 
@@ -104,6 +106,10 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
             </dl>
           </article>
 
+          {me.permissions.includes("patients:write") && (
+            <PhoneAccess patientId={p.id} phone={p.phone} checked={p.phoneChecked} contact={p.emergencyContact.name === "—" ? undefined : p.emergencyContact.name.split(" ")[0]} />
+          )}
+
           <article className={card}>
             <h2 className="font-headline text-[17px] leading-6 text-on-surface border-b border-outline-variant pb-2">Maternal &amp; Pregnancy Details</h2>
             <dl className="grid grid-cols-2 gap-3">
@@ -131,7 +137,9 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
           </article>
         </div>
 
-        <article className={`lg:col-span-8 ${card}`}>
+        <div className="lg:col-span-8 flex flex-col gap-gutter-md">
+        {p.report && <CaseReportCard report={p.report} title="Her Last Call With CareLine" openCall />}
+        <article className={card}>
           <header className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant pb-3">
             <div>
               <h2 className="font-headline text-[17px] leading-6 text-on-surface">Patient Activity Timeline</h2>
@@ -174,6 +182,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
             })}
           </ol>
         </article>
+        </div>
       </section>
     </>
   );

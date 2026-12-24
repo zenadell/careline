@@ -13,9 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import get_db
 from ..models import Call, Patient
-from ..schemas import SimulateCallIn
+from ..schemas import SimulateCallIn, VoiceInboundIn
 from ..security import Principal, require
-from ..services import clinical, scheduler
+from ..services import call_settings, clinical, scheduler, webcall
 
 router = APIRouter(prefix="/api/v1/dev", tags=["dev"])
 
@@ -48,6 +48,24 @@ async def simulate(call_id: uuid.UUID, body: SimulateCallIn, p: Principal = Depe
                                  transcript=[{"role": "system", "text": "Simulated call (test console)"}],
                                  outcome="completed", actor=actor)
     return {"result": result}
+
+
+@router.post("/calls/{call_id}/answer")
+async def answer(call_id: uuid.UUID, p: Principal = Depends(require("followups:write")),
+                 db: AsyncSession = Depends(get_db)):
+    """Answer a ringing simulated call by voice: the browser talks to the real AI agent over the internet."""
+    call = await db.get(Call, call_id)  # RLS: own facility only
+    if call is None:
+        raise HTTPException(404, "Call not found")
+    return await webcall.answer_pass(db, call)
+
+
+@router.post("/calls/emergency")
+async def call_emergency_line(body: VoiceInboundIn, p: Principal = Depends(require("followups:write")),
+                              db: AsyncSession = Depends(get_db)):
+    """Ring the emergency line from the browser, as if from the given phone number."""
+    return webcall.join_pass((await call_settings.load(db)).agent_place, str(uuid.uuid4()),
+                             {"call_type": "emergency", "caller_phone": body.caller_phone, "web": True})
 
 
 @router.post("/scheduler/run")

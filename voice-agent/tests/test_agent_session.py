@@ -1,6 +1,6 @@
 """Runs the real CareLineAgent inside a LiveKit AgentSession, with a scripted
 model standing in for Gemini. Proves the tool wiring (argument parsing into
-SymptomReport, the red hook, summary, end_call) works without any API key."""
+SymptomReport, the red hook, the end of the call) works without any API key."""
 
 import json
 from pathlib import Path
@@ -54,21 +54,23 @@ async def test_red_checkin_through_livekit_session(tmp_path):
     backend = LocalBackend(DATA, tmp_path)
     patient = backend.patients["p_amaka"]
     controller = CallController(backend, CallType.CHECKIN, patient, call_id="call_lk1")
-    red_calls = []
+    family_calls = []
 
-    async def on_red(c):
-        red_calls.append(c.call_id)
+    async def on_family_call(c):
+        family_calls.append(c.help.family)
 
-    agent = CareLineAgent(controller, checkin_instructions(patient), on_red=on_red, phone_call=False)
+    agent = CareLineAgent(controller, checkin_instructions(patient), on_family_call=on_family_call)
     model = ScriptedLLM([
         ("Good afternoon o! Na CareLine. Na Amaka I dey talk to?", []),
-        ("", [("record_symptoms", {"symptoms": [
-            {"code": "severe_headache", "present": True, "confidence": 0.9, "patient_words": "head dey pain me"},
-            {"code": "blurred_vision", "present": True, "confidence": 0.85, "patient_words": "eye dey blur"},
-        ]})]),
-        ("Abeg go Abakpa PHC now now. Chinedu dey get alert.", [("save_call_summary", {
-            "summary": "Amaka reports severe headache and blurred vision. RED."})]),
-        ("", [("end_call", {})]),
+        ("", [("record_symptoms", {"problems": [
+            {"code": "severe_headache", "words": "head dey pain me", "strong": True, "still_there": True, "since": "yesterday"},
+            {"code": "blurred_vision", "words": "eye dey blur", "still_there": True},
+        ], "fine": ["swelling_face_hands"]})]),
+        ("You suppose go Abakpa PHC now now. You fit go?", []),
+        ("", [("get_help", {"can_go_now": False})]),
+        ("I dey call Chinedu now now, make e carry you go.", [("finish_call", {  # his phone is still ringing
+            "summary": "Too early."})]),
+        ("", [("finish_call", {"reason": "caller_must_go", "summary": "Amaka reports severe headache and blurred vision. RED."})]),
         ("Ok, bye.", []),
     ])
 
@@ -76,11 +78,14 @@ async def test_red_checkin_through_livekit_session(tmp_path):
         await session.start(agent, capture_run=True)
         result = await session.run(user_input="Yes na me. My head dey pain me well well and my eye dey blur.")
         result.expect.contains_function_call(name="record_symptoms")
+        assert not family_calls  # first she is asked if she can go
+        result = await session.run(user_input="No o, I no fit.")
+        result.expect.contains_function_call(name="get_help")
 
     assert controller.triage and controller.triage.level.value == "red"
-    assert [s.code for s in controller.symptoms.values()] == ["severe_headache", "blurred_vision"]
-    assert red_calls == ["call_lk1"]                      # family-call hook fired once
+    assert [s.code for s in controller.symptoms.values()] == ["severe_headache", "blurred_vision", "swelling_face_hands"]
+    assert family_calls == ["Chinedu Okafor (husband)"]    # rung once
     assert controller.summary.startswith("Amaka reports")
-    assert agent.ended
+    assert controller.finished
     assert any('"level": "red"' in r or "'level': 'red'" in r for r in model.seen_tool_results)
     assert backend.alerts[0]["patient_id"] == "p_amaka"

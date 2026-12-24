@@ -7,13 +7,14 @@ transaction and the setting disappears at commit."""
 
 from __future__ import annotations
 
+import asyncio
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from .config import get_settings
@@ -32,7 +33,7 @@ def sessionmaker() -> async_sessionmaker[AsyncSession]:
 @dataclass(frozen=True)
 class TenantContext:
     hospital_id: uuid.UUID | None = None
-    scope: str = ""  # "" | hospital | platform | mother | auth | service | system
+    scope: str = ""  # "" | hospital | platform | mother | family | auth | service | system
     mother_index: str | None = None
 
 
@@ -59,3 +60,36 @@ async def get_db() -> AsyncIterator[AsyncSession]:
         async with db.begin():
             await apply_context(db, TenantContext())
             yield db
+
+
+@asynccontextmanager
+async def at_hospital(db: AsyncSession, hospital_id: uuid.UUID) -> AsyncIterator[None]:
+    """A few steps at another facility, in the same transaction. Before and after, only the own one is visible."""
+    await db.flush()
+    before = (await db.execute(text("SELECT current_setting('app.hospital_id', true) h, current_setting('app.scope', true) s,"
+                                    " current_setting('app.mother_index', true) m"))).one()
+    await apply_context(db, TenantContext(hospital_id=hospital_id, scope="service"))
+    try:
+        yield
+        await db.flush()
+    finally:
+        await apply_context(db, TenantContext(hospital_id=uuid.UUID(before.h) if before.h else None, scope=before.s or "",
+                                              mother_index=before.m or None))
+
+
+_jobs: set[asyncio.Task] = set()
+
+
+def after_commit(db: AsyncSession, job: Callable[[], Awaitable[object]]) -> None:
+    """Starts when what was just written is saved, and nobody waits for it."""
+    def start(_session) -> None:
+        task = asyncio.create_task(job())
+        _jobs.add(task)
+        task.add_done_callback(_jobs.discard)
+    event.listen(db.sync_session, "after_commit", start, once=True)
+
+
+async def jobs_done() -> None:
+    """For the tests: wait until everything that was started is done."""
+    while _jobs:
+        await asyncio.gather(*_jobs)

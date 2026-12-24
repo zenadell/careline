@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Appointment, FollowUp, Hospital, Patient
-from .scheduler import latest_consent
+from .consent import latest_consent
 
 LAGOS = timezone(timedelta(hours=1))  # West Africa Time, no DST
 

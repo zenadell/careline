@@ -6,7 +6,7 @@ import datetime as dt
 import re
 import uuid
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
@@ -14,6 +14,8 @@ from .crypto import normalize_phone
 from .rules.engine import SYMPTOM_CODES
 
 Language = Literal["pcm", "en", "yo", "ha", "ig"]
+# The voices CareLine can call with: ids from Google's voice library. The screens show their names (frontend map.ts).
+Voice = Literal["en-ke-podcaster-1", "en-za-csagent-7"]
 HospitalRole = Literal["hospital_admin", "clinician", "nurse", "viewer"]
 ResolutionAction = Literal[
     "advised_clinic_visit", "referred_to_hospital", "ambulance_dispatched", "home_visit",
@@ -207,8 +209,11 @@ class FacilitySettingsIn(Strict):
     checkin_time: str | None = Field(default=None, pattern=_HHMM)
     languages: list[Language] | None = Field(default=None, min_length=1, max_length=5)
     sms_escalation: bool | None = None
+    voice: Voice | None = None
     phone: str | None = Field(default=None, max_length=30)
     address: str | None = Field(default=None, min_length=3, max_length=300)
+    latitude: float | None = Field(default=None, ge=-90, le=90)  # to be found as the nearest hospital
+    longitude: float | None = Field(default=None, ge=-180, le=180)
 
     @field_validator("checkin_time")
     @classmethod
@@ -221,6 +226,26 @@ class FacilitySettingsIn(Strict):
     @classmethod
     def _p(cls, v: str | None) -> str | None:
         return None if v is None else _phone(v)
+
+
+class HospitalCallsIn(FacilitySettingsIn):
+    """What a platform admin may change of a facility: how it calls, not where it is."""
+    phone: None = None
+    address: None = None
+    latitude: None = None
+    longitude: None = None
+
+
+class CallSettingsIn(Strict):
+    """How CareLine calls, for every facility."""
+    automatic_calls: bool | None = None
+    ring_minutes: int | None = Field(default=None, ge=1, le=30)
+    tries: int | None = Field(default=None, ge=1, le=5)
+    retry_minutes: int | None = Field(default=None, ge=5, le=24 * 60)
+    clinic_sounds: bool | None = None
+    small_sounds: bool | None = None
+    jokes: bool | None = None
+    agent_place: Literal["computer", "server"] | None = None
 
 
 # --- alerts -------------------------------------------------------------------------
@@ -257,6 +282,17 @@ class CallbackRequestIn(Strict):
     reason: str = Field(default="", max_length=300)
 
 
+class PhonePositionIn(Strict):
+    """From her own phone, only if she allows it, and only for the call she is on."""
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    accuracy: float = Field(default=0, ge=0, le=10_000_000)  # metres
+
+
+class SignInCodeIn(Strict):
+    who: Literal["patient", "contact"] = "patient"
+
+
 class MotherProfileIn(Strict):
     """Only what is safe to change without the clinic. Phone, address and emergency contact
     decide who CareLine calls in an emergency, so the clinic changes those."""
@@ -271,6 +307,9 @@ class SymptomIn(BaseModel):
     present: bool
     confidence: float = Field(ge=0, le=1)
     patient_words: str = Field(default="", max_length=500)
+    strong: bool | None = None  # None: she was not asked, or it was not clear
+    still_there: bool | None = None
+    since: str = Field(default="", max_length=120)  # her words
 
     @field_validator("code")
     @classmethod
@@ -283,6 +322,11 @@ class SymptomIn(BaseModel):
 class VoiceSymptomsIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
     symptoms: list[SymptomIn] = Field(max_length=40)
+    asking: bool = False  # she is still on the line: the rules may want to know more before they decide
+
+
+class VoiceFamilyIn(Strict):
+    coming: bool
 
 
 class VoiceLocationIn(BaseModel):
@@ -297,6 +341,17 @@ class VoiceCompleteIn(BaseModel):
     summary: str = Field(default="", max_length=4000)
     transcript: list[dict] = Field(default_factory=list, max_length=500)
     outcome: str = Field(default="completed", max_length=30)
+    call_back_minutes: int | None = Field(default=None, ge=0, le=7 * 24 * 60)  # she had to go. 0: she named no time
+    family_coming: bool | None = None  # a call to her family: will they bring her?
+
+
+class VoiceHelpIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    can_go: bool | None = None  # she can get to the hospital by herself, or with somebody who is with her
+
+
+class VoiceLogIn(Strict):
+    files: dict[Annotated[str, Field(pattern=r"^[\w-]{1,80}\.(txt|json)$")], Annotated[str, Field(max_length=400_000)]]
 
 
 class VoiceStatusIn(Strict):

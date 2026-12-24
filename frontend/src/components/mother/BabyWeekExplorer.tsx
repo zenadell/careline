@@ -3,6 +3,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { Reveal } from "@/components/motion/Motion";
+import { aFruit } from "@/lib/content/babyWeeks";
 import type { BabyWeek } from "@/lib/types";
 import { BabyOrb } from "./BabyOrb";
 import { CallbackButton } from "./CallbackButton";
@@ -24,7 +25,7 @@ export function BabyWeekExplorer({ weeks, currentWeek }: { weeks: BabyWeek[]; cu
   const isNow = i === startIndex;
 
   const tiles = [
-    { icon: "rulers", tone: "rose" as const, title: "Baby size today", body: `About the size of a ${w.fruit} — ${w.length} long and ${w.weight}.` },
+    { icon: "rulers", tone: "rose" as const, title: "Baby size today", body: `About the size of ${aFruit(w.fruit)} — ${w.length} long and ${w.weight}.` },
     { icon: "balloon-heart-fill", tone: "peach" as const, title: "What baby is doing", body: w.baby },
     { icon: "person-standing-dress", tone: "lilac" as const, title: "How you may feel", body: w.mom },
     { icon: "lightbulb-fill", tone: "sky" as const, title: "Gentle weekly tip", body: w.tip },
@@ -67,7 +68,7 @@ export function BabyWeekExplorer({ weeks, currentWeek }: { weeks: BabyWeek[]; cu
           </div>
           <AnimatePresence mode="wait" initial={false}>
             <motion.span key={w.fruit + w.week} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.25 }} className="px-gutter-md py-2 rounded-full bg-peach text-on-peach font-label text-label-lg inline-flex items-center gap-2">
-              <i className="bi bi-basket2-fill" aria-hidden="true" /> Size of a {w.fruit}
+              <i className="bi bi-basket2-fill" aria-hidden="true" /> Size of {aFruit(w.fruit)}
             </motion.span>
           </AnimatePresence>
           {/* week scrubber */}

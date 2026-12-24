@@ -2,11 +2,12 @@ import Link from "next/link";
 import { CountUp, Reveal } from "@/components/motion/Motion";
 import { BabyOrb } from "@/components/mother/BabyOrb";
 import { CallbackButton } from "@/components/mother/CallbackButton";
+import { HelpNow } from "@/components/mother/HelpNow";
 import { KickCounter } from "@/components/mother/KickCounter";
 import { Content, IconBadge, MobileFrame, SoftCard } from "@/components/mother/MobileFrame";
 import { ProgressRing } from "@/components/mother/ProgressRing";
 import { getMotherHome, getMotherSupport } from "@/lib/api";
-import { babyWeekFor } from "@/lib/content/babyWeeks";
+import { aFruit, babyWeekFor } from "@/lib/content/babyWeeks";
 
 /** Shows a signed-in person's own data, so it waits for the backend (no static shell). */
 export const instant = false;
@@ -36,6 +37,10 @@ export default async function MotherHomePage() {
           </div>
         </Reveal>
 
+        <Reveal delay={0.04}>
+          <HelpNow />
+        </Reveal>
+
         {/* Hero: this week with baby */}
         <Reveal delay={0.08} as="section" className="relative overflow-hidden rounded-[32px] bg-gradient-to-br from-rose-soft via-peach-soft to-surface-card p-gutter-lg lg:p-section cl-soft-shadow border border-outline-variant/60">
           <div className="flex items-center gap-gutter-sm lg:grid lg:grid-cols-2 lg:gap-section">
@@ -45,11 +50,11 @@ export default async function MotherHomePage() {
               </span>
               <div className="flex items-end gap-2">
                 <CountUp value={j.week} className="font-headline font-extrabold text-[64px] leading-[0.9] lg:text-[112px] text-dark-wine tabular-nums" />
-                <span className="pb-2 font-label text-label-lg text-text-secondary">weeks{j.day ? ` + ${j.day} day` : ""}</span>
+                <span className="pb-2 font-label text-label-lg text-text-secondary">weeks{j.day ? ` + ${j.day} day${j.day > 1 ? "s" : ""}` : ""}</span>
               </div>
               <div className="flex flex-wrap gap-2">
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-card font-label text-label-md text-dark-wine">
-                  <i className="bi bi-basket2-fill text-peach" aria-hidden="true" /> Size of a {baby.fruit}
+                  <i className="bi bi-basket2-fill text-peach" aria-hidden="true" /> Size of {aFruit(baby.fruit)}
                 </span>
                 <span className="px-3 py-1.5 rounded-full bg-dark-wine text-on-dark-wine font-label text-label-md">{ordinal(j.trimester)} trimester</span>
               </div>
@@ -100,12 +105,7 @@ export default async function MotherHomePage() {
               <span className="font-headline text-headline-md text-dark-wine">{h.upcomingCall.when}</span>
               <span className="text-body-sm text-on-soft-blush">{h.upcomingCall.phoneHint} — no internet needed.</span>
             </div>
-            <Link href="/mother/call/incoming" aria-label="Preview the CareLine call" className="relative w-14 h-14 shrink-0">
-              <span className="absolute inset-0 rounded-full bg-primary/40 cl-pulse-ring" />
-              <span className="relative w-14 h-14 rounded-full bg-primary text-on-primary text-xl flex items-center justify-center cl-heartbeat">
-                <i className="bi bi-telephone-fill" aria-hidden="true" />
-              </span>
-            </Link>
+            <IconBadge icon="telephone-fill" />
           </SoftCard>
 
           <Reveal delay={0.28} className="sm:col-span-2 lg:col-span-1">

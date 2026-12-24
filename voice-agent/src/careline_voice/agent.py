@@ -2,27 +2,97 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import asyncio
+from collections.abc import AsyncIterable, Awaitable, Callable
+import re
+from typing import Literal
 
-from livekit.agents import Agent, RunContext, function_tool
-from livekit.agents.beta.tools import EndCallTool
+from google.genai import types
+from livekit import rtc
+from livekit.agents import Agent, ModelSettings, RunContext, function_tool
+from livekit.agents.utils.aio.channel import ChanClosed, ChanEmpty
+from livekit.agents.voice.io import TimedString
 
-from .controller import CallController
-from .schema import CallType, SymptomReport
+from .call_flow import CARRY_ON, SECONDS_PER_WORD, asks, leaves_a_question, says_goodbye
+from .controller import PIDGIN, CallController, speaks_english
+from .schema import CallType, Language, Problem, SymptomCode, reports
+from .sounds import SmallSounds
+from .steady_voice import SteadyVoice
+from .voice_check import VoiceCheck
 
 OPENING = {
-    CallType.CHECKIN: "The patient has just answered the phone. Greet her and start the check-in.",
-    CallType.FAMILY_ALERT: "The emergency contact has just answered. Greet them and explain why you are calling.",
+    CallType.CHECKIN: "The phone has just been picked up. Say your first words now (step 1 only), smiling and happy to call. "
+                      "Then wait.",
+    CallType.FAMILY_ALERT: "The phone has just been picked up. Say your first words now (step 1 only), then wait.",
     CallType.EMERGENCY: "The caller has just been connected. Answer at once and ask what happened.",
 }
 
+TAKE_OVER = """\
+THE CALL IS ALREADY GOING ON. You had to cough for a moment. Said so far (CARELINE is you):
+{so_far}
+Do not greet again and do not start over. A quick "sorry" for the cough is enough, or nothing at all. Go on from there: the \
+next step of the call, or the first question that has no answer yet."""
 
-@function_tool(name="end_call")
-async def _text_end_call(context: RunContext) -> None:
-    """Ends the current call. Call it only after save_call_summary and after saying goodbye."""
-    agent = context.session.current_agent
-    if isinstance(agent, CareLineAgent):
-        agent.ended = True
+# On 24 December she asked "Is she at home right now?" and saved the call in the same breath. The result of that made her say goodbye
+# before he could open his mouth. A result can wait, an answer cannot.
+LET_THEM_ANSWER = ("You have just asked them something and they have not answered yet, so say nothing at all now, not one word: listen. When they have "
+                   "answered, react to it in a few words. ")
+NOT_SAVED_YET = LET_THEM_ANSWER + "The call is NOT saved yet: only when nothing is open any more, say goodbye and call finish_call again."
+
+# The model was trained to add this to health talk, and rules in the prompt do not always stop it.
+DISCLAIMER = re.compile(r"not (a )?(medical advice|substitute|diagnos)|(is|are) not (a )?(medical|diagnos)|"
+                        r"(see|speak (to|with)|consult|contact) (a|your) (qualified )?(healthcare|medical|health care)|"
+                        r"\bshow (it|this|that|them) to (a|your) (doctor|nurse)",
+                        re.IGNORECASE)
+
+
+# Now and then the model reads its tool call out loud ("tool code, print, record symptoms...") for twenty seconds
+# instead of making it. It happened three times on one call, so it is handled as something normal, not as a rare fault.
+CODE = re.compile(r"<\s*/?\s*tool|\btool_code\b|print\s*\(|default_api|```|\b(record_symptoms|record_location|get_help|finish_call)\b", re.IGNORECASE)
+_ALL_WELL = re.compile(r"(?<!is )(?<!if )(?<!sure )\beverything\s+(\w+\s+){0,3}(okay|ok|fine|well|good|normal)\b|"
+                      r"\byou (and (the |your )?baby )?(are|dey) (both )?(doing )?(fine|okay|healthy)\b(?!\?)", re.IGNORECASE)
+# "I'm so glad you are fine": she is only happy about what she has just been told.
+_GLAD = re.compile(r"\b(glad|happy|hope|thank\w*|(good|nice|sweet|great|lovely|wonderful) to (hear|know))\b", re.IGNORECASE)
+
+
+def all_well_at(text: str, ended: bool = True) -> int | None:
+    """Where the sentence begins in which she says that all is well. "Everything okay at home?" is a question, so a sentence is
+    judged once it has ended."""
+    for m in re.finditer(r"[^.!?]+[.!?]*", text):
+        sentence = m[0]
+        if not ended and m.end() == len(text) and sentence.rstrip()[-1:] not in tuple(".!?"):
+            break
+        if _ALL_WELL.search(sentence) and "?" not in sentence and not _GLAD.search(sentence):
+            return m.start()
+    return None
+
+
+# "Chinedu is coming", "until your husband arrives": she once said it while his phone was still ringing, and nobody picked up.
+_COMES = re.compile(r"\b(?<!you )(is|are|was|['’]s|(?<!you)['’]re) (already |now |just |also )*(coming|on (his|her|their|the) way|on the road|driving|heading|leaving)\b|"
+                    r"\b(until|when|before|till|once|as soon as) (?!you\b|i\b)(\w+ ){1,3}(arrives?|comes?|gets? (there|here|to you)|reach\w*|is there)\b|"
+                    r"\b(?<!you )(will|['’]ll|is going to) (be there|come|take you|bring you|pick you|carry you|drive you|arrive|reach you)\b|"
+                    r"\bdey (come|road)\b", re.IGNORECASE)
+_NOT_SAID_AS_TRUE = re.compile(r"\b(if|whether|ask\w*|hope|baby|babies|nobody|no one|contractions?|pains?)\b|\b(can|could) (come|bring|take|go)\b|"
+                               r"(\bnot|n['’]t) (yet|here|on|coming|come|be)\b", re.IGNORECASE)
+
+
+def says_they_come_at(text: str, ended: bool = True) -> int | None:
+    """Where the sentence begins in which she says that somebody is on the way to them."""
+    for m in re.finditer(r"[^.!?]+[.!?]*", text):
+        sentence = m[0]
+        if not ended and m.end() == len(text) and sentence.rstrip()[-1:] not in tuple(".!?"):
+            break
+        if _COMES.search(sentence) and "?" not in sentence and not _NOT_SAID_AS_TRUE.search(sentence):
+            return m.start()
+    return None
+
+
+def says_all_well(text: str, ended: bool = True) -> bool:
+    return all_well_at(text, ended) is not None
+
+
+def sentence_start(text: str, at: int) -> int:
+    return max(text.rfind(mark, 0, at) for mark in ".!?") + 1
 
 
 class CareLineAgent(Agent):
@@ -30,44 +100,326 @@ class CareLineAgent(Agent):
         self,
         controller: CallController,
         instructions: str,
-        on_red: Callable[[CallController], Awaitable[None]] | None = None,
-        phone_call: bool = True,
+        on_family_call: Callable[[CallController], Awaitable[None]] | None = None,
         greet_on_enter: bool = True,
+        on_sound: Callable[[float], None] = lambda seconds: None,
+        on_event: Callable[[str, str], None] = lambda kind, text: None,
+        on_slip: Callable[[str], None] | None = None,
+        on_stuck_voice: Callable[[], None] | None = None,
+        small_sounds: SmallSounds | None = None,
     ) -> None:
-        # On a real call end_call hangs up. In text chat mode there is no room to hang up,
-        # so a plain tool stands in.
-        tools = [EndCallTool(
-            extra_description="Only after save_call_summary has been called and you have said goodbye.",
-            end_instructions=None,
-            ignore_on_enter=True,
-        )] if phone_call else [_text_end_call]
-        super().__init__(instructions=instructions, tools=tools)
-        self.ended = False
+        super().__init__(instructions=instructions)
         # Outbound calls greet only once the phone is answered (see worker.py).
         self._greet_on_enter = greet_on_enter
+        self._first_words = ""  # only for an AI that takes over a call
+        self._told_to_greet = False
         self.controller = controller
-        self._on_red = on_red
-        self._red_handled = False
+        self._on_family_call = on_family_call
+        self._on_sound, self._on_event = on_sound, on_event
+        self._family_called = False
+        self._on_slip, self._slips = on_slip, 0
+        self._slipped = ""  # what was wrong with this turn, until the call flow is told
+        self._sounding, self._got = False, 0.0  # her sound is coming in, and the seconds of it so far
+        self._pieces: list[tuple[int, float]] = []  # for each piece of text: letters before it, and seconds of sound
+        self._passed: dict[str, int] = {}  # what she was allowed to finish in this turn, up to that letter
+        self._on_stuck_voice, self._voice_check = on_stuck_voice, VoiceCheck()
+        self._small_sounds = small_sounds
+        self._waited = 0  # for an answer, before the call was saved
 
     async def on_enter(self) -> None:
+        try:
+            self.realtime_llm_session.on("input_speech_started", self._on_google_hears)
+        except RuntimeError:
+            pass  # another kind of model
         if self._greet_on_enter:
             self.greet()
+        elif self._first_words:
+            self._speaking_first = asyncio.create_task(self._speak_when_connected())
+
+    async def _speak_when_connected(self) -> None:
+        """On a slow line a fresh AI needs up to 15 seconds to connect, and LiveKit forgets what it was told after 5."""
+        for _ in range(600):
+            if self.connected():
+                break
+            await asyncio.sleep(0.05)
+        try:
+            if self.session.current_agent is self:
+                self.session.generate_reply(instructions=self._first_words)
+        except RuntimeError:
+            pass  # the call has ended
+
+    def _on_google_hears(self, _) -> None:
+        """The plugin also says this when the AI only begins its next sentence."""
+        if self.steady and not getattr(self.realtime_llm_session, "_opening_generation", False):
+            self.steady.caller_cut_in()
+
+    # --- the line to Google (the plugin has no public names for it: without them, the call flow is only less sure) ---
+
+    @property
+    def steady(self) -> SteadyVoice | None:
+        try:
+            voice = self.session.output.audio
+        except RuntimeError:
+            return None  # not on a call
+        return voice if isinstance(voice, SteadyVoice) else None
+
+    def connected(self) -> bool:
+        try:
+            return getattr(self.realtime_llm_session, "_active_session", True) is not None
+        except RuntimeError:
+            return False  # it has not even started
+
+    async def sign_of_life(self, patience: float = 6.0) -> float | None:
+        """Seconds until Google answers. All it has sent before that answer is here by then, also on a slow line."""
+        try:
+            line = self.realtime_llm_session._active_session._ws
+            async with asyncio.timeout(patience):
+                return await (await line.ping())
+        except TimeoutError:
+            return patience
+        except Exception:
+            return None
+
+    def tell_now(self, instructions: str) -> bool:
+        """Straight to Google, past LiveKit's queue. False: not possible (after an upgrade, say)."""
+        try:
+            self.realtime_llm_session._send_client_event(types.LiveClientRealtimeInput(
+                text=f"<instructions>\n{instructions}\n</instructions>"))
+            return True
+        except (AttributeError, RuntimeError):
+            return False
+
+    def taking_over(self, so_far: str, first_words: str = CARRY_ON) -> CareLineAgent:
+        """A fresh AI for a call that is already going on, because this one stopped working."""
+        script = f"{self.instructions}\n\n{TAKE_OVER.format(so_far=so_far)}" if so_far else self.instructions
+        fresh = CareLineAgent(self.controller, script,
+                              on_family_call=self._on_family_call, greet_on_enter=self._told_to_greet and not so_far, on_sound=self._on_sound,
+                              on_event=self._on_event, on_slip=self._on_slip, on_stuck_voice=self._on_stuck_voice,
+                              small_sounds=self._small_sounds)
+        fresh._family_called = self._family_called
+        fresh._first_words = first_words if so_far else ""
+        return fresh
+
+    def drop_reply(self) -> None:
+        """Close the reply Gemini opened and left empty. LiveKit has no public call for it, so without this (after an
+        upgrade, say) the call still goes on, only about 10 seconds later."""
+        close = getattr(self.realtime_llm_session, "_mark_current_generation_done", None)
+        if close:
+            close()
+
+    def _slip(self, said: str, ended: bool = False) -> tuple[str, int] | None:
+        """Things she must never hear, and where in the text they begin."""
+        c, passed = self.controller, self._passed
+        if c.news and "news" not in passed and not c.finished:
+            return "news", 0  # the AI does not know it yet: this turn is begun anew
+        if m := CODE.search(said):
+            return "code", m.start()
+        if "disclaimer" not in passed and (m := DISCLAIMER.search(said)):
+            return "disclaimer", sentence_start(said, m.start())
+        if (c.call_type == CallType.CHECKIN and c.triage is None and "all_well" not in passed
+                and (at := all_well_at(said, ended)) is not None):
+            return "all_well", at
+        if c.nobody_is_coming_yet() and "not_coming" not in passed and (at := says_they_come_at(said, ended)) is not None:
+            return "not_coming", at
+        if (m := PIDGIN.search(said, passed.get("pidgin", 0))) and speaks_english(c.heard):
+            return "pidgin", sentence_start(said, m.start())
+        return None
+
+    def _keep_from_her(self, kind: str, said: str, begins: int) -> bool:
+        """She is never stopped in the middle of a sentence: it is taken out as a whole before she begins it, or she finishes
+        it. True if it is out."""
+        voice, good = self.steady, said[:begins]
+        if kind == "pidgin" and not asks(good):
+            if good and voice and voice.is_heard:
+                kind = "pidgin_end"  # she goes on in English while her first words are still being heard
+            else:
+                good = ""  # nothing was heard yet: she says it all again in English
+        gone = voice is None or voice.take_back(self._seconds_of(good, words=kind != "code"))
+        if kind == "code" and not gone:  # nobody should hear that to the end
+            voice.silence()
+            gone = True
+        if not gone:
+            self._slipped = {"all_well": "said_well", "not_coming": "said_coming"}.get(kind, "")  # she corrects herself afterwards
+            return False
+        if kind == "disclaimer" or good and kind == "pidgin":
+            self._on_event("nudge", "left out a robotic disclaimer" if kind == "disclaimer" else
+                           "left out the Pidgin end of an English turn")
+            return True
+        self._slipped = kind
+        if not self._sounding:
+            self._tell_slip()
+        return True
+
+    def _tell_slip(self) -> None:
+        if self._slipped:
+            kind, self._slipped = self._slipped, ""
+            self._slips += kind != "news"  # no mistake of the AI
+            self._on_slip(kind)
+
+    def _seconds_of(self, text: str, words: bool = True) -> float:
+        """Where in her sound this text ends: each piece of text comes right before the second of sound it belongs to. Without
+        `words`: rather one good word too few than one bad word."""
+        if not text.strip():
+            return 0.0
+        letters, seconds = max((p for p in self._pieces if p[0] <= len(text)), default=(0, 0.0))
+        by_words = len(text[:letters].split()) * SECONDS_PER_WORD
+        if seconds > by_words + 1.5:  # this turn had to wait and came all at once
+            seconds = by_words
+        return max(0.1, seconds + len(text[letters:].split()) * SECONDS_PER_WORD * words)
+
+    def _call_is_over(self) -> bool:
+        """Saved, goodbye said, and she has not spoken since. The model still answers the tool result, with a second
+        goodbye or "I have said it already", and nobody should hear that."""
+        c = self.controller
+        return c.finished and c.goodbye_said and not c.spoke_after_goodbye
+
+    def _they_owe_an_answer(self) -> bool:
+        """She has asked them something in this turn, and they have not said a word since."""
+        c = self.controller
+        try:
+            talking = self.session.user_state == "speaking"
+        except RuntimeError:
+            talking = False
+        return not c.answered and not talking and not c.hearing and leaves_a_question(c.saying)
+
+    def _after_their_answer(self, out: dict) -> dict:
+        """The result of a tool must not talk into the answer to her own question. What it says is done after that."""
+        c, tell = self.controller, out.get("say_to_patient", "")
+        if not tell or not self._they_owe_an_answer():
+            return out
+        c.holding = True
+        if c.red or c.all_said():
+            c.news = tell  # this must be said, whatever they answer
+        return out | {"say_to_patient": f"{LET_THEM_ANSWER}Then: {tell}"}
+
+    async def realtime_audio_output_node(
+        self, audio: AsyncIterable[rtc.AudioFrame], model_settings: ModelSettings
+    ) -> AsyncIterable[rtc.AudioFrame]:
+        if self._call_is_over() or self.controller.holding:
+            async for _ in audio:
+                pass
+            return
+        self._sounding, self._got, to_its_end = True, 0.0, False
+        try:
+            async for frame in Agent.default.realtime_audio_output_node(self, audio, model_settings):
+                if self._on_stuck_voice and self._voice_check.is_stuck(frame):
+                    self._on_stuck_voice()
+                    break
+                if not self._got:
+                    for small in self._small_sound(frame.sample_rate):
+                        yield small
+                self._got += frame.duration
+                self._on_sound(frame.duration)
+                yield frame
+                if self.steady and self.steady.turn_is_over:
+                    break  # the rest was taken back
+            to_its_end = True
+        finally:
+            self._sounding, self._got = False, 0.0
+            if not to_its_end and self.steady:
+                self._keep_the_rest(audio)
+        if self.steady:
+            self.steady.all_here()
+        self._tell_slip()
+
+    def _keep_the_rest(self, audio: AsyncIterable[rtc.AudioFrame]) -> None:
+        """LiveKit stops a sentence when the next one begins. On a slow line the end of it often came in the same moment, and
+        it still belongs to her sentence."""
+        try:
+            while True:
+                self.steady.add(audio.recv_nowait())
+        except (ChanEmpty, ChanClosed, AttributeError):
+            if getattr(audio, "closed", False):
+                self.steady.all_here()
+
+    def _small_sound(self, rate: int) -> list[rtc.AudioFrame]:
+        what, frames = self._small_sounds.next(rate) if self._small_sounds else ("", [])
+        if what:
+            self._on_event("sound", what)
+        return list(frames)
+
+    async def transcription_node(
+        self, text: AsyncIterable[str | TimedString], model_settings: ModelSettings
+    ) -> AsyncIterable[str | TimedString]:
+        """Captions and transcripts without the model's own stage directions, e.g. *call_tool_use_thinker_agent* or <laugh>.
+        The text arrives about a second before its sound is played, so a disclaimer can still be left out."""
+        hidden, said = False, ""
+        if self._call_is_over() or self.controller.holding:
+            async for _ in text:
+                pass
+            return
+        self._voice_check.new_turn()
+        self._pieces, self._passed, self._slipped = [], {}, ""
+        if self.steady:
+            self.steady.new_turn()
+        async for part in text:
+            self._pieces.append((len(said), self._got))
+            if self.steady:
+                self.steady.says(str(part), self._seconds_of(said))
+            if not said:
+                self.controller.said_before, self.controller.answered = self.controller.saying, False
+            said += str(part)
+            self.controller.saying = said
+            self._voice_check.says(said)
+            slip = self._slip(said) if self._on_slip and self._slips < 5 else None
+            if slip:
+                if self._keep_from_her(slip[0], said, slip[1]):
+                    if good := said[:slip[1]][len(said) - len(str(part)):]:
+                        yield good
+                    return
+                self._passed[slip[0]] = len(said)
+            if says_goodbye(said):  # set while it speaks: finish_call runs before the end of this text
+                self.controller.goodbye_said, self.controller.spoke_after_goodbye = True, False
+            shown = ""
+            for piece in re.split(r"([*<>])", str(part)):
+                if piece in ("*", "<", ">"):
+                    hidden = not hidden if piece == "*" else piece == "<"
+                elif not hidden:
+                    shown += piece
+            if shown == str(part):
+                yield part
+            elif shown:
+                yield shown
+        if self._on_slip and self._slips < 5 and (slip := self._slip(said, ended=True)):
+            self._keep_from_her(slip[0], said, slip[1])  # its last sentence had no full stop
+        if said.strip() and not says_goodbye(said):
+            self.controller.goodbye_said = False  # the call goes on
 
     def greet(self) -> None:
+        self._told_to_greet = True
         self.session.generate_reply(instructions=OPENING[self.controller.call_type])
 
     @function_tool
-    async def record_symptoms(self, context: RunContext, symptoms: list[SymptomReport]) -> dict:
-        """Send the symptoms you heard to the CareLine rule engine, which decides urgency.
+    async def record_symptoms(self, context: RunContext, problems: list[Problem], fine: list[SymptomCode],
+                              caller_language: Language | None = None) -> dict:
+        """Send what you heard to the CareLine rule engine, which decides urgency. It may first want to know more.
 
         Args:
-            symptoms: Every symptom you asked about or heard, with present true or false.
+            problems: Every problem they have, also a mild one, and every answer that was not clear.
+            fine: Codes of everything you asked about that is clearly fine.
+            caller_language: The language they are speaking now (pcm = Nigerian Pidgin), or asked you to speak.
         """
-        result = await self.controller.record_symptoms(symptoms)
-        if result["level"] == "red" and self._on_red and not self._red_handled:
-            self._red_handled = True
-            await self._on_red(self.controller)
-        return result
+        return self._after_their_answer(await self.controller.record_symptoms(reports(problems, fine), caller_language))
+
+    async def _family_call(self) -> None:
+        help_ = self.controller.help
+        if help_ and help_.family and self._on_family_call and not self._family_called:
+            self._family_called = True
+            await self._on_family_call(self.controller)
+
+    @function_tool
+    async def get_help(self, context: RunContext, can_go_now: bool, place: str = "") -> dict:
+        """After a danger sign: get them to a hospital. Call it as soon as they have said if they can get there now. If they cannot,
+        CareLine rings their family at once, and the nurses take charge if nobody can bring them.
+
+        Args:
+            can_go_now: True if they can get to the hospital now, by themselves or with somebody who is with them. False if they
+                cannot, or do not know how.
+            place: Where they are now, in their own words, if they told you that they are not at home.
+        """
+        out = await self.controller.get_help(can_go_now, place)
+        await self._family_call()
+        return self._after_their_answer(out)
 
     @function_tool
     async def record_location(self, context: RunContext, description: str) -> dict:
@@ -79,10 +431,31 @@ class CareLineAgent(Agent):
         return await self.controller.record_location(description)
 
     @function_tool
-    async def save_call_summary(self, context: RunContext, summary: str) -> str:
-        """Save a short summary of this call for the nurse.
+    async def finish_call(
+        self, context: RunContext, summary: str,
+        reason: Literal["all_done", "caller_must_go", "not_the_patient"] = "all_done",
+        problems: list[Problem] | None = None, fine: list[SymptomCode] | None = None,
+        call_back_minutes: int | None = None, coming: bool | None = None,
+    ) -> dict | str:
+        """Save the summary for the nurse and close the call. Call it in the same turn as your goodbye, and never in a turn with a question.
 
         Args:
-            summary: 2 to 3 sentences in English: who you spoke to, what they reported, what they were told.
+            summary: ONE short sentence in English, 20 words at most, because they are waiting on the line: the main
+                problem, what was agreed, and any question for the nurse. Do not list what is fine.
+            reason: all_done when the call is complete, caller_must_go when they want to hang up now,
+                not_the_patient when someone else answered and she cannot come to the phone.
+            problems: Only with caller_must_go: the problems she told you about, if you have not sent them yet.
+            fine: Only with caller_must_go: codes of what she said is fine, if you have not sent them yet.
+            call_back_minutes: If you call again: in how many minutes, as they said it. 0 if they named no time, -1 if they
+                want no other call.
+            coming: Only on a call to the family: true if they, or somebody they named, bring her now, false if nobody can.
         """
-        return self.controller.save_call_summary(summary)
+        await asyncio.sleep(0.05)  # her last words are on their way through transcription_node
+        if reason == "all_done" and self._waited < 3 and self._they_owe_an_answer():
+            self._waited += 1
+            self.controller.holding, self.controller.goodbye_said = True, False
+            return NOT_SAVED_YET
+        out = await self.controller.record_and_finish(reports(problems or [], fine or []), summary, reason, call_back_minutes, coming)
+        await self._family_call()
+        return out
+

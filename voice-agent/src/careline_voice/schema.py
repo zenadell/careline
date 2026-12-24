@@ -8,6 +8,7 @@ them to contracts/ so the TypeScript side can import the same list.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import date
 from enum import Enum
 from pathlib import Path
@@ -103,12 +104,52 @@ class SymptomReport(BaseModel):
     present: bool = Field(description="true if the patient has it, false if they clearly said they do not")
     confidence: float = Field(ge=0.0, le=1.0, description="How sure you are about what the patient meant, 0 to 1")
     patient_words: str = Field(default="", description="The patient's own words, short quote")
+    strong: bool | None = Field(default=None, description="How bad it is. Empty if that is not known")
+    still_there: bool | None = Field(default=None, description="If it is there right now. Empty if that is not known")
+    since: str = Field(default="", description="Since when, in the patient's own words")
+
+
+class Problem(BaseModel):
+    """How the AI sends one problem. Kept short: she waits in silence while the AI writes it."""
+
+    code: SymptomCode = Field(description="Code from the fixed list")
+    words: str = Field(default="", description="What they said about it, 8 words at most")
+    sure: bool = Field(default=True, description="false if the answer was unclear or you had to guess")
+    strong: bool | None = Field(default=None, description="Only if they said it: true if it is strong or stops them, false if it is mild")
+    still_there: bool | None = Field(default=None, description="Only if they said it: true if it is there right now, false if it has passed")
+    since: str = Field(default="", description="Only if they said it: since when, in their words")
+
+
+def reports(problems: Sequence[Problem], fine: Sequence[SymptomCode]) -> list[SymptomReport]:
+    """What was handed over with a tool, as the rules engine gets it."""
+    named = {p.code for p in problems}  # named in both lists: the problem counts
+    return [SymptomReport(code=p.code, present=True, confidence=0.9 if p.sure else 0.4, patient_words=p.words, strong=p.strong,
+                          still_there=p.still_there, since=p.since) for p in problems] + [
+        SymptomReport(code=c, present=False, confidence=0.9) for c in fine if c not in named and c != "other"]
 
 
 class TriageLevel(str, Enum):
     GREEN = "green"
     AMBER = "amber"
     RED = "red"
+
+
+class Clinic(BaseModel):
+    name: str
+    address: str = ""
+    phone: str = ""
+
+
+class Help(BaseModel):
+    """What the backend has really done after a danger sign. The AI may claim nothing else."""
+
+    hospital: Clinic | None = None  # where they should go. None: no CareLine hospital is known near them
+    own: bool = False  # it is the one she is registered with
+    family: str = ""  # "Chinedu Okafor (husband)": is being rung right now
+    family_name: str = ""  # the same, whatever has come of it
+    family_state: str = ""  # ""|waiting|calling (it rings)|talking (they picked up)|coming|cannot|not_reached|hospital
+    staff: bool = False  # nobody can bring her: the nurses have been told to take charge
+    handed_over: bool = False  # `hospital` is not her own, and it has her details
 
 
 class TriageResult(BaseModel):
@@ -120,12 +161,9 @@ class TriageResult(BaseModel):
     clarify: list[str] = Field(default_factory=list)
     alerts_sent: list[str] = Field(default_factory=list)
     advice: str = ""  # plain instruction for the AI to pass on (e.g. "go to clinic now")
-
-
-class Clinic(BaseModel):
-    name: str
-    address: str = ""
-    phone: str = ""
+    why: str = ""  # red: the reason, in words they can be told
+    ask_first: list[str] = Field(default_factory=list)  # nothing is decided yet, and nobody was alerted: first ask this
+    help: Help | None = None  # red only
 
 
 class Contact(BaseModel):
@@ -158,8 +196,18 @@ class CallContext(BaseModel):
     call_type: CallType
     direction: str = "outbound"
     dial_to: str | None = None
-    reason: str = ""
+    reason: str = ""  # family alert: the danger signs. Check-in: only if she asked to be called back
+    voice: str = ""  # the voice this clinic chose; empty = the agent's own setting
     patient: Patient | None = None
+    told_earlier: list[SymptomReport] = Field(default_factory=list)  # on the call she had to leave a short while ago
+    # Family alert: what she complained of, where they must bring her, and where she is if she is not at home
+    danger_signs: list[str] = Field(default_factory=list)
+    go_to: Clinic | None = None
+    she_is_at: str = ""
+    # Call settings from the admin portal
+    clinic_sounds: bool = True  # a quiet clinic behind her
+    small_sounds: bool = True  # a breath, a sniff, a cough
+    jokes: bool = True
 
 
 class LocationReport(BaseModel):
@@ -182,7 +230,9 @@ class CallReport(BaseModel):
     location: LocationReport | None = None
     summary: str = ""
     transcript: list[dict] = Field(default_factory=list)
-    outcome: str = ""  # completed | no_answer | wrong_person | dropped | failed
+    outcome: str = ""  # completed | call_back | no_answer | failed
+    call_back_minutes: int | None = None  # call her again then. 0: she named no time
+    family_coming: bool | None = None  # family alert: they, or somebody they named, bring her now
 
 
 def export_json_schema(out_dir: Path) -> Path:

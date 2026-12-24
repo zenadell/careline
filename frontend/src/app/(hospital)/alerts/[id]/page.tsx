@@ -1,8 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AlertNotes } from "@/components/hospital/AlertNotes";
+import { ToDo } from "@/components/hospital/CaseReportCard";
+import { KeepFresh } from "@/components/hospital/KeepFresh";
 import { Pill } from "@/components/ui/Pill";
 import { button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/Icon";
 import { getAlert, getCurrentUser } from "@/lib/api";
 
 /** Shows a signed-in person's own data, so it waits for the backend (no static shell). */
@@ -21,6 +24,7 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
   const me = await getCurrentUser();
   const crit = alert.level === "critical";
   const card = "cl-card p-5 flex flex-col gap-gutter-md";
+  const h2 = "font-headline text-[17px] leading-6 text-on-surface";
   const lbl = "font-label text-label-sm text-text-secondary";
 
   return (
@@ -43,7 +47,7 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
           <h1 className="font-headline text-headline-lg text-on-surface">
             {alert.patientName} — {alert.title}
           </h1>
-          <p className="text-body-md text-on-surface">{alert.source === "call" ? `Detected ${alert.detected} during an automated CareLine call.` : `Requested ${alert.detected} from her phone portal.`} Assigned to {alert.worker}.</p>
+          <p className="text-body-md text-on-surface">{alert.source === "call" ? `Detected ${alert.detected} during an automated CareLine call.` : alert.source === "referral" ? `Sent to you ${alert.detected}: you are the hospital nearest to her. She is a patient of ${alert.fromFacility}.` : `Requested ${alert.detected} from her phone portal.`} {alert.worker === "Unassigned" ? "Not assigned to anybody yet." : `Assigned to ${alert.worker}.`}</p>
         </div>
         {alert.patientId && (
           <Link href={`/patients/${alert.patientId}`} className={button.secondary}>
@@ -52,11 +56,23 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
         )}
       </section>
 
+      {alert.takeCharge && (
+        <section role="alert" className="p-5 rounded-2xl bg-critical text-on-critical flex items-start gap-3">
+          <Icon name="emergency" size={28} className="shrink-0" />
+          <div>
+            <h2 className="font-headline text-headline-md">Please take charge now</h2>
+            <p className="text-body-lg">{alert.gettingThere?.label}. She has a danger sign and cannot come by herself. Call her, and find a way to get her {alert.goTo && !alert.goTo.here ? `to ${alert.goTo.name}` : "here"}.</p>
+          </div>
+        </section>
+      )}
+
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-7 flex flex-col gap-gutter-md">
+          {alert.toDo && alert.toDo.length > 0 && <ToDo steps={alert.toDo} />}
           <article className={card}>
             <h2 className="font-headline text-[17px] leading-6 text-on-surface">Why This Alert Was Raised</h2>
             <p className="text-body-md text-on-surface">{alert.explanation}</p>
+            {alert.why?.map((w) => <p key={w} className="text-body-md text-on-surface">Why it matters: {w}.</p>)}
             <div className="flex flex-wrap gap-2">
               {alert.symptomChips.map((c) => (
                 <span key={c} className={`px-3 py-1 rounded-full text-label-md font-label ${crit ? "bg-critical-container text-on-critical-container" : "bg-warning-container text-on-warning-container"}`}>
@@ -75,35 +91,146 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
             <p className="text-body-sm text-text-secondary">CareLine supports clinical review; it does not diagnose. Please assess the patient directly.</p>
           </article>
 
-          <article className={card}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-headline text-[17px] leading-6 text-on-surface">{alert.source === "call" ? "Relevant Call Excerpt" : "Her Message"}</h2>
-              {alert.callId && (
-                <Link href={`/calls?call=${alert.callId}`} className="font-label text-label-md text-primary hover:underline">
-                  Open full call
-                </Link>
-              )}
-            </div>
-            {alert.excerpt.length === 0 && <p className="text-body-md text-text-secondary">{alert.source === "callback_request" && alert.callSummary === alert.explanation ? "She did not leave a message." : alert.callSummary}</p>}
-            {alert.excerpt.map((l) => (
-              <div key={l.label + l.time} className={`p-3 rounded-xl ${l.flagged ? "bg-critical-container/40 border border-critical/30" : "bg-surface-subtle"}`}>
-                <div className={`font-label text-label-sm mb-1 ${l.flagged ? "text-on-critical-container" : "text-primary"}`}>
-                  {l.label} • {l.time}
-                </div>
-                <p className="text-body-md text-on-surface">“{l.text}”</p>
+          {alert.said && alert.said.length > 0 ? (
+            <article className={card}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className={h2}>What She Told CareLine</h2>
+                {alert.callId && (
+                  <Link href={`/calls?call=${alert.callId}`} className="font-label text-label-md text-primary hover:underline">
+                    Open full call
+                  </Link>
+                )}
               </div>
-            ))}
-          </article>
+              <ul className="flex flex-col gap-3">
+                {alert.said.map((s) => (
+                  <li key={s.sign + s.words} className="p-3 rounded-xl bg-surface-subtle border border-outline-variant flex flex-col gap-1">
+                    <span className="font-label text-label-md text-on-surface">{s.sign}</span>
+                    {s.words && <span className="text-body-md text-on-surface">“{s.words}”</span>}
+                    {s.details.length > 0 && <span className="text-body-sm text-text-secondary">{s.details.join(" • ")}</span>}
+                  </li>
+                ))}
+              </ul>
+              {alert.denied && alert.denied.length > 0 && <p className="text-body-sm text-text-secondary">She does not have: {alert.denied.join(", ").toLowerCase()}.</p>}
+              {alert.notAsked && alert.notAsked.length > 0 && <p className="text-body-sm text-text-secondary">Not asked on this call: {alert.notAsked.join(", ")}.</p>}
+            </article>
+          ) : (
+            <article className={card}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-headline text-[17px] leading-6 text-on-surface">{alert.source === "callback_request" ? "Her Message" : "Relevant Call Excerpt"}</h2>
+                {alert.callId && (
+                  <Link href={`/calls?call=${alert.callId}`} className="font-label text-label-md text-primary hover:underline">
+                    Open full call
+                  </Link>
+                )}
+              </div>
+              {alert.excerpt.length === 0 && <p className="text-body-md text-text-secondary">{alert.source === "callback_request" && alert.callSummary === alert.explanation ? "She did not leave a message." : alert.callSummary}</p>}
+              {alert.excerpt.map((l) => (
+                <div key={l.label + l.time} className={`p-3 rounded-xl ${l.flagged ? "bg-critical-container/40 border border-critical/30" : "bg-surface-subtle"}`}>
+                  <div className={`font-label text-label-sm mb-1 ${l.flagged ? "text-on-critical-container" : "text-primary"}`}>
+                    {l.label}{l.time && ` • ${l.time}`}
+                  </div>
+                  <p className="text-body-md text-on-surface">“{l.text}”</p>
+                </div>
+              ))}
+            </article>
+          )}
+
+          {alert.done && alert.done.length > 0 && (
+            <article className={card}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className={h2}>What CareLine Did</h2>
+                {alert.live && <KeepFresh />}
+              </div>
+              <ol className="flex flex-col gap-2.5">
+                {alert.done.map((d, i) => (
+                  <li key={i} className="flex gap-3">
+                    <span className="font-mono text-mono-sm text-text-secondary shrink-0 w-20 pt-0.5">{d.time}</span>
+                    <span className="text-body-md text-on-surface">{d.text}</span>
+                  </li>
+                ))}
+              </ol>
+            </article>
+          )}
+
+          {alert.familyCalls && alert.familyCalls.length > 0 && (
+            <article className={card}>
+              <h2 className={h2}>What {alert.emergencyContact?.name.split(" ")[0] ?? "Her Family"} Was Told</h2>
+              {alert.familyCalls.map((c) => (
+                <div key={c.id} className="flex flex-col gap-2">
+                  <h3 className="font-label text-label-md text-on-surface">{c.title}</h3>
+                  {c.summary && <p className="text-body-md text-on-surface">{c.summary}</p>}
+                  {c.lines.map((l, i) => (
+                    <div key={i} className={`p-3 rounded-xl ${l.speaker === "patient" ? "bg-soft-blush/50 border border-outline-variant" : "bg-surface-subtle"}`}>
+                      <div className={`font-label text-label-sm mb-1 ${l.speaker === "patient" ? "text-dark-wine" : "text-primary"}`}>
+                        {l.label} • {l.time}
+                      </div>
+                      <p className="text-body-md text-on-surface">“{l.text}”</p>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </article>
+          )}
         </div>
 
         <div className="lg:col-span-5 flex flex-col gap-gutter-md">
+          {alert.gettingThere && (
+            <article className="cl-card p-5 flex flex-col gap-3">
+              <h2 className="font-headline text-[17px] leading-6 text-on-surface border-b border-outline-variant pb-2">Getting Her to a Hospital</h2>
+              <Pill tone={alert.gettingThere.tone}>{alert.gettingThere.label}</Pill>
+              {alert.goTo && !alert.goTo.here && (
+                <p className="text-body-md text-on-surface">
+                  She was sent to <strong>{alert.goTo.name}</strong>, the CareLine hospital nearest to where she is. It has what she told CareLine.{" "}
+                  <a href={`tel:${alert.goTo.phone.replace(/\s/g, "")}`} className="font-mono text-primary hover:underline">
+                    {alert.goTo.phone}
+                  </a>
+                </p>
+              )}
+              {alert.noPhoneLine && alert.emergencyContact && alert.state !== "resolved" && (
+                <p className="text-body-sm text-text-secondary">
+                  No phone line is connected yet, so {alert.emergencyContact.name.split(" ")[0]}&apos;s phone rings on{" "}
+                  <a href="/family/login" target="_blank" className="text-primary hover:underline">the family page</a> ({alert.emergencyContact.phone}).
+                </p>
+              )}
+              {alert.goTo?.here && <p className="text-body-md text-on-surface">She was told to come here{alert.source === "referral" ? ", because you are the nearest" : ", to you"}.</p>}
+            </article>
+          )}
+
           <article className="cl-card p-5 flex flex-col gap-3">
             <h2 className="font-headline text-[17px] leading-6 text-on-surface border-b border-outline-variant pb-2">Patient &amp; Location Details</h2>
             <dl className="grid grid-cols-1 gap-2.5">
-              <div>
-                <dt className={lbl}>Hospital Number</dt>
-                <dd className="font-mono text-mono-md text-on-surface">{alert.patientRef}</dd>
-              </div>
+              {alert.handover ? (
+                <>
+                  {alert.handover.facts.map(([k, v]) => (
+                    <div key={k}>
+                      <dt className={lbl}>{k}</dt>
+                      <dd className="text-body-md text-on-surface">
+                        {k === "Phone Number" ? (
+                          <a href={`tel:${v.replace(/\s/g, "")}`} className="font-mono text-mono-md text-primary hover:underline">
+                            {v}
+                          </a>
+                        ) : (
+                          v
+                        )}
+                      </dd>
+                    </div>
+                  ))}
+                  <div>
+                    <dt className={lbl}>Her Own Clinic</dt>
+                    <dd className="text-body-md text-on-surface">
+                      {alert.fromFacility} •{" "}
+                      <a href={`tel:${alert.handover.fromPhone.replace(/\s/g, "")}`} className="font-mono text-primary hover:underline">
+                        {alert.handover.fromPhone}
+                      </a>
+                    </dd>
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <dt className={lbl}>Hospital Number</dt>
+                  <dd className="font-mono text-mono-md text-on-surface">{alert.patientRef}</dd>
+                </div>
+              )}
               {alert.patientContact && (
                 <>
                   <div>
@@ -138,7 +265,7 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
                   </dd>
                 </div>
               )}
-              {alert.notifications && alert.notifications.length > 0 && (
+              {!alert.done?.length && alert.notifications && alert.notifications.length > 0 && (
                 <div>
                   <dt className={lbl}>Notifications Sent</dt>
                   <dd className="text-body-sm text-on-surface">

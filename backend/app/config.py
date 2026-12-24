@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -20,7 +21,7 @@ _DEV_VOICE_TOKEN = "dev-voice-service-token-change-me"
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", env_prefix="CARELINE_", extra="ignore")
 
-    env: str = "dev"  # dev | test | prod
+    env: Literal["dev", "test", "prod"] = "dev"  # any other word is refused: "production" must not run as "dev"
 
     # The app runs as a restricted role that cannot bypass row-level security.
     database_url: str = "postgresql+asyncpg://careline_app:dev_app_pw@localhost:5433/careline"
@@ -50,7 +51,17 @@ class Settings(BaseSettings):
     livekit_url: str = ""
     livekit_api_key: str = ""
     livekit_api_secret: str = ""
-    voice_agent_name: str = "careline"
+    voice_agent_name: str = "careline"  # the one that runs beside this backend
+    voice_server_agent_name: str = "careline-server"  # the one on LiveKit's server (Call settings in the admin portal)
+    # Testing only: the readable log of a call that ran on LiveKit's server is saved in this folder, in plain text.
+    call_log_dir: str = ""
+    # Optional: real SMS through Twilio (services/sms.py). Without it a mother signs in with the code her clinic gave her, and
+    # alerts stay on the dashboard. The first three send sign-in codes. The sender (a number, a name or a messaging service)
+    # is for alerts to the clinic.
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_verify_sid: str = ""
+    twilio_from: str = ""
     # The number mothers can call. Shown in the mother portal once it is set.
     phone_number: str = ""
 
@@ -83,6 +94,8 @@ class Settings(BaseSettings):
                 bad.append("CARELINE_COOKIE_SECURE must be true")
             if self.test_console:
                 bad.append("CARELINE_TEST_CONSOLE must be false")
+            if self.call_log_dir:
+                bad.append("CARELINE_CALL_LOG_DIR must be empty (call logs are plain text)")
             if bad:
                 raise ValueError("Refusing to start in production with unsafe settings: " + ", ".join(bad))
         return self

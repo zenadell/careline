@@ -9,12 +9,14 @@ from datetime import date, datetime, time
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Float,
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     String,
     Text,
     Time,
@@ -78,6 +80,8 @@ class Hospital(Base):
     lga: Mapped[str] = mapped_column(String(80), default="")
     phone: Mapped[str] = mapped_column(String(30), default="")
     email: Mapped[str] = mapped_column(String(200), default="")
+    latitude: Mapped[float | None] = mapped_column(Float)  # to find the nearest hospital (services/places.py)
+    longitude: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = _created()
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     approved_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
@@ -86,6 +90,24 @@ class Hospital(Base):
     languages: Mapped[list] = mapped_column(JSONB, default=lambda: list(ALL_LANGUAGES),
                                             server_default='["pcm", "en", "yo", "ha", "ig"]')
     sms_escalation: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    voice: Mapped[str] = mapped_column(String(40), default="en-ke-podcaster-1", server_default="en-ke-podcaster-1")
+
+
+class CallSettings(Base):
+    """One row: how CareLine calls, for every facility. Each facility has its own voice, time and languages (Hospital)."""
+    __tablename__ = "call_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_call_settings_one_row"),)
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, default=1)
+    automatic_calls: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    ring_minutes: Mapped[int] = mapped_column(Integer, default=5, server_default="5")
+    tries: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
+    retry_minutes: Mapped[int] = mapped_column(Integer, default=120, server_default="120")
+    clinic_sounds: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    small_sounds: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    jokes: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # computer: beside this backend, over HTTP. server: on LiveKit's server, over a private line (services/voice_line.py)
+    agent_place: Mapped[str] = mapped_column(String(20), default="computer", server_default="computer")
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class User(Base):
@@ -120,7 +142,7 @@ class Session(Base):
     __tablename__ = "sessions"
     id: Mapped[uuid.UUID] = _id()
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    portal: Mapped[str] = mapped_column(String(20))  # hospital|admin|mother
+    portal: Mapped[str] = mapped_column(String(20))  # hospital|admin|mother|family
     user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"))
     hospital_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     mother_phone_index: Mapped[str | None] = mapped_column(String(64))
@@ -137,6 +159,7 @@ class MotherOtp(Base):
     __tablename__ = "mother_otps"
     id: Mapped[uuid.UUID] = _id()
     phone_index: Mapped[str] = mapped_column(String(64), index=True)
+    given_by: Mapped[str] = mapped_column(String(10), default="sms", server_default="sms")  # sms|clinic (services/sign_in.py)
     code_hash: Mapped[str] = mapped_column(String(64))
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -160,6 +183,7 @@ class Patient(Base):
     address: Mapped[str | None] = mapped_column(EncryptedText("patients.address"))
     landmark: Mapped[str | None] = mapped_column(EncryptedText("patients.landmark"))
     status: Mapped[str] = mapped_column(String(20), default="active")
+    phone_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # the number really rings her phone
     assigned_to: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = _created()
@@ -185,6 +209,7 @@ class EmergencyContact(Base):
     name: Mapped[str] = mapped_column(String(200))
     relationship: Mapped[str] = mapped_column(String(40), default="")
     phone: Mapped[str] = mapped_column(EncryptedText("emergency_contacts.phone"))
+    phone_index: Mapped[str | None] = mapped_column(String(64), index=True)
     language: Mapped[str] = mapped_column(String(10), default="pcm")
 
 
@@ -233,6 +258,7 @@ class FollowUp(Base):
     assigned_to: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
     appointment_id: Mapped[uuid.UUID | None] = mapped_column(  # the clinic visit this call reminds about
         UUID(as_uuid=True), ForeignKey("appointments.id", ondelete="SET NULL"), index=True)
+    alert_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))  # the danger sign her family is rung about
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = _created()
 
@@ -254,7 +280,10 @@ class Call(Base):
     transcript: Mapped[str | None] = mapped_column(EncryptedText("calls.transcript"))  # JSON list
     location: Mapped[str | None] = mapped_column(EncryptedText("calls.location"))
     location_matched: Mapped[bool | None] = mapped_column(Boolean)
+    gps: Mapped[str | None] = mapped_column(EncryptedText("calls.gps"))  # JSON, only if she shared it from her own phone
     outcome: Mapped[str] = mapped_column(String(30), default="")
+    # A danger sign is recorded and she is being asked more about it. Whatever happens to the call, it is decided by then.
+    decide_by: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
@@ -269,6 +298,9 @@ class SymptomObservation(Base):
     present: Mapped[bool] = mapped_column(Boolean)
     confidence: Mapped[float] = mapped_column(Float)
     patient_words: Mapped[str | None] = mapped_column(EncryptedText("symptom_observations.patient_words"))
+    strong: Mapped[bool | None] = mapped_column(Boolean)  # None: not known
+    still_there: Mapped[bool | None] = mapped_column(Boolean)
+    since: Mapped[str | None] = mapped_column(EncryptedText("symptom_observations.since"))  # her words
     created_at: Mapped[datetime] = _created()
 
 
@@ -294,8 +326,8 @@ class Alert(Base):
     id: Mapped[uuid.UUID] = _id()
     hospital_id: Mapped[uuid.UUID] = _hospital_fk()
     patient_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("patients.id", ondelete="SET NULL"), index=True)
-    source: Mapped[str] = mapped_column(String(20), default="call", server_default="call")  # call|callback_request
-    # Always set for alerts from a call; empty when a mother asks for a callback.
+    source: Mapped[str] = mapped_column(String(20), default="call", server_default="call")  # call|callback_request|referral
+    # Always set for alerts from a call; empty when a mother asks for a callback, or another facility sends her here.
     call_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("calls.id", ondelete="CASCADE"))
     assessment_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("clinical_assessments.id"))
     request_reason: Mapped[str | None] = mapped_column(EncryptedText("alerts.request_reason"))  # her own words
@@ -309,6 +341,14 @@ class Alert(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     resolution_action: Mapped[str] = mapped_column(String(40), default="")
     resolution_note: Mapped[str | None] = mapped_column(EncryptedText("alerts.resolution_note"))
+    # Getting her to a hospital (services/help.py)
+    can_go: Mapped[bool | None] = mapped_column(Boolean)  # by herself. None: not known yet
+    go_to_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("hospitals.id"))
+    family: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    # ""|waiting|calling|coming|cannot|not_reached
+    take_over_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # nobody can bring her: staff must act
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)  # referral: the alert at her own clinic
+    handover: Mapped[str | None] = mapped_column(EncryptedText("alerts.handover"))  # referral: what this facility needs, JSON
     created_at: Mapped[datetime] = _created()
 
 

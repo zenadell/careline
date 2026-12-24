@@ -4,6 +4,7 @@ import { ThemeSwitch } from "@/components/theme/ThemeSwitch";
 import { LogoMark } from "@/components/ui/Logo";
 import { AccountMenu } from "./AccountMenu";
 import { BottomNav } from "./BottomNav";
+import { RingWatcher } from "./RingWatcher";
 import { TopNav } from "./TopNav";
 
 /**
@@ -16,6 +17,7 @@ export function MobileFrame({ children }: { children: React.ReactNode }) {
     <div className="relative min-h-screen bg-cream flex flex-col pb-[calc(9rem+env(safe-area-inset-bottom))] lg:pb-0 overflow-x-clip transition-colors duration-surface-enter">
       <div aria-hidden="true" className="pointer-events-none absolute -top-32 -right-24 w-[28rem] h-[28rem] rounded-full bg-rose/30 blur-3xl cl-breathe" />
       <div aria-hidden="true" className="pointer-events-none absolute top-[40%] -left-32 w-[26rem] h-[26rem] rounded-full bg-peach/25 blur-3xl cl-breathe" style={{ animationDelay: "2s" }} />
+      <RingWatcher />
       <TopNav />
       {/* Phones: slim bar with the logo, theme and account menu (sign out lives there). */}
       <header className="lg:hidden relative z-30 flex items-center justify-between gap-3 px-gutter-md pt-[max(0.75rem,env(safe-area-inset-top))] pb-1 cl-fade-up">

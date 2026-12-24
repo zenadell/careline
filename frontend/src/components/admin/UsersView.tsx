@@ -7,8 +7,9 @@ import { Segmented } from "@/components/dashboard/widgets";
 import { Icon } from "@/components/ui/Icon";
 import { Pill } from "@/components/ui/Pill";
 import { button, field } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/Dialog";
 import { useToast } from "@/components/ui/useToast";
-import { userAction, type UserAction } from "@/lib/api/actions";
+import { resetUserPassword, userAction, type UserAction } from "@/lib/api/actions";
 import type { AdminUser } from "@/lib/api/admin";
 import { errorMessage } from "@/lib/api/errors";
 import { fmtDateTime, initials, roleLabel } from "@/lib/api/map";
@@ -21,6 +22,7 @@ export function UsersView({ users, selfId }: { users: AdminUser[]; selfId: strin
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [busy, setBusy] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<{ name: string; password: string } | null>(null);
 
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -39,6 +41,19 @@ export function UsersView({ users, selfId }: { users: AdminUser[]; selfId: strin
     try {
       await userAction(u.id, action);
       toast(`${u.full_name}: ${action === "disable" ? "access turned off" : action === "enable" ? "access turned on" : "unlocked"}`);
+      router.refresh();
+    } catch (e) {
+      toast(errorMessage(e), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const reset = async (u: AdminUser) => {
+    if (!window.confirm(`Give ${u.full_name} a new password? The old one stops working and they are signed out everywhere.`)) return;
+    setBusy(u.id + "reset");
+    try {
+      setFresh({ name: u.full_name, password: (await resetUserPassword(u.id)).temporary_password });
       router.refresh();
     } catch (e) {
       toast(errorMessage(e), "error");
@@ -122,6 +137,11 @@ export function UsersView({ users, selfId }: { users: AdminUser[]; selfId: strin
                       <Icon name="lock_open" size={16} /> Unlock
                     </button>
                   )}
+                  {!self && u.is_active && (
+                    <button type="button" disabled={busy !== null} onClick={() => reset(u)} className={button.small}>
+                      <Icon name="password" size={16} /> Reset password
+                    </button>
+                  )}
                   {!self &&
                     (u.is_active ? (
                       <button type="button" disabled={busy !== null} onClick={() => run(u, "disable")} className={button.small}>
@@ -139,6 +159,23 @@ export function UsersView({ users, selfId }: { users: AdminUser[]; selfId: strin
         </AnimatePresence>
         {shown.length === 0 && <li className="p-8 text-center text-body-md text-text-secondary">No accounts match.</li>}
       </ul>
+      <Dialog open={fresh !== null} title="New password" onClose={() => setFresh(null)}>
+        {fresh && (
+          <div className="flex flex-col gap-gutter-md">
+            <p className="text-body-md text-on-surface">{fresh.name} can now sign in with this password.</p>
+            <div className="p-3 rounded-xl bg-surface-subtle border border-outline-variant flex flex-col gap-1">
+              <span className="font-label text-label-sm text-text-secondary">Temporary password (shown only once)</span>
+              <code className="font-mono text-mono-md text-on-surface break-all select-all">{fresh.password}</code>
+            </div>
+            <p className="text-body-sm text-text-secondary">Share it securely. It must be changed at the next sign-in.</p>
+            <div className="flex justify-end">
+              <button type="button" onClick={() => setFresh(null)} className={button.primary}>
+                Done
+              </button>
+            </div>
+          </div>
+        )}
+      </Dialog>
       {node}
     </section>
   );

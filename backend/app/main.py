@@ -12,9 +12,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import admin, auth, dev, hospital, mother, voice
+from .api import admin, auth, dev, family, hospital, mother, voice
 from .config import ROOT, get_settings
-from .services import scheduler
+from .services import reception, scheduler
 
 log = logging.getLogger("careline")
 MAX_BODY = 1_000_000  # 1 MB
@@ -22,6 +22,8 @@ MAX_BODY = 1_000_000  # 1 MB
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
        "font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 # Swagger UI loads from a CDN; only allowed on the docs pages, and docs only exist outside production.
+# The test console can join an internet test call, so it may use the microphone and reach LiveKit.
+CONSOLE_CSP = CSP.replace("connect-src 'self'", "connect-src 'self' https://*.livekit.cloud wss://*.livekit.cloud")
 DOCS_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
             "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://fastapi.tiangolo.com; "
             "frame-ancestors 'none'")
@@ -30,11 +32,11 @@ DOCS_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.j
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     s = get_settings()
-    task = None
+    tasks = []
     if s.scheduler_enabled:
-        task = asyncio.create_task(scheduler.loop(s.scheduler_interval_seconds))
+        tasks = [asyncio.create_task(scheduler.loop(s.scheduler_interval_seconds)), asyncio.create_task(reception.loop())]
     yield
-    if task:
+    for task in tasks:
         task.cancel()
 
 
@@ -59,9 +61,11 @@ def create_app() -> FastAPI:
         h["X-Content-Type-Options"] = "nosniff"
         h["X-Frame-Options"] = "DENY"
         h["Referrer-Policy"] = "no-referrer"
-        h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(self)"
+        console = s.test_console and not s.is_prod and request.url.path.startswith("/console")
+        h["Permissions-Policy"] = f"camera=(), microphone={'(self)' if console else '()'}, geolocation=(self)"
         h["Cross-Origin-Opener-Policy"] = "same-origin"
-        h["Content-Security-Policy"] = DOCS_CSP if request.url.path in ("/docs", "/openapi.json") else CSP
+        h["Content-Security-Policy"] = (
+            DOCS_CSP if request.url.path in ("/docs", "/openapi.json") else CONSOLE_CSP if console else CSP)
         if s.cookie_secure:
             h["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
         if request.url.path.startswith("/api/"):
@@ -84,7 +88,7 @@ def create_app() -> FastAPI:
         log.exception("unhandled error on %s %s", request.method, request.url.path)
         return JSONResponse({"detail": "Internal error"}, status_code=500)
 
-    for r in (auth.router, hospital.router, admin.router, mother.router, voice.router):
+    for r in (auth.router, hospital.router, admin.router, mother.router, family.router, voice.router):
         app.include_router(r)
 
     @app.get("/healthz", include_in_schema=False)

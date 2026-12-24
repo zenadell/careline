@@ -2,15 +2,46 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { Chip } from "@/components/ui/Chip";
 import { Dialog } from "@/components/ui/Dialog";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { Switch } from "@/components/ui/Switch";
+import { VoiceSample } from "@/components/ui/VoiceSample";
 import { button, field } from "@/components/ui/button";
 import { useToast } from "@/components/ui/useToast";
-import type { BLanguage, BRole } from "@/lib/api/backend";
-import { inviteStaff, saveFacilitySettings, updateStaff } from "@/lib/api/actions";
+import type { BLanguage, BRole, BVoice } from "@/lib/api/backend";
+import { inviteStaff, resetStaffPassword, saveFacilitySettings, updateStaff } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
-import { LANGUAGES, languageLabel } from "@/lib/api/map";
+import { LANGUAGES, languageLabel, VOICES } from "@/lib/api/map";
 import type { FacilitySettings, StaffMember } from "@/lib/types";
+
+/** CareLine sends a woman with a danger sign to the nearest hospital, so it has to know where this one is. */
+function WhereWeAre({ settings, onError }: { settings: FacilitySettings; onError: (message: string) => void }) {
+  const [spot, setSpot] = useState({ lat: settings.latitude?.toString() ?? "", lng: settings.longitude?.toString() ?? "" });
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="font-label text-label-md text-on-surface mb-1">Where your facility is</legend>
+      <div className="grid grid-cols-2 gap-2">
+        <input name="latitude" inputMode="decimal" aria-label="Latitude" placeholder="Latitude" pattern="-?\d+(\.\d+)?" required={!!spot.lng} value={spot.lat} onChange={(e) => setSpot({ ...spot, lat: e.target.value })} className={field} />
+        <input name="longitude" inputMode="decimal" aria-label="Longitude" placeholder="Longitude" pattern="-?\d+(\.\d+)?" required={!!spot.lat} value={spot.lng} onChange={(e) => setSpot({ ...spot, lng: e.target.value })} className={field} />
+      </div>
+      <button
+        type="button"
+        className={`${button.small} self-start`}
+        onClick={() =>
+          navigator.geolocation?.getCurrentPosition(
+            (p) => setSpot({ lat: p.coords.latitude.toFixed(5), lng: p.coords.longitude.toFixed(5) }),
+            () => onError("This device did not share where it is. Type the numbers from a map instead."),
+            { enableHighAccuracy: true, timeout: 15000 },
+          )
+        }
+      >
+        I am at the facility: use this device&rsquo;s location
+      </button>
+      <span className="text-body-sm text-text-secondary">CareLine sends women with a danger sign to the nearest hospital, and tells you about them.</span>
+    </fieldset>
+  );
+}
 
 export function SettingsView({
   staff,
@@ -27,7 +58,7 @@ export function SettingsView({
 }) {
   const router = useRouter();
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [invited, setInvited] = useState<{ email: string; password: string | null; note: string } | null>(null);
+  const [invited, setInvited] = useState<{ email: string; password: string | null; note: string; reset?: boolean } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const { toast, node } = useToast();
   const card = "cl-card";
@@ -38,6 +69,20 @@ export function SettingsView({
       await updateStaff(s.id, input);
       toast(done);
       router.refresh();
+    } catch (e) {
+      toast(errorMessage(e), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const reset = async (s: StaffMember) => {
+    if (!window.confirm(`Give ${s.name} a new password? The old one stops working and they are signed out everywhere.`)) return;
+    setBusy(s.id);
+    try {
+      const res = await resetStaffPassword(s.id);
+      setInvited({ email: s.name, password: res.temporary_password, note: res.note, reset: true });
+      setInviteOpen(true);
     } catch (e) {
       toast(errorMessage(e), "error");
     } finally {
@@ -109,7 +154,7 @@ export function SettingsView({
                           )}
                         </td>
                         <td className="px-gutter-md py-3">
-                          <div className="flex items-center gap-3">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className={`text-body-sm font-semibold ${s.status === "Active" ? "text-on-success-container" : "text-on-warning-container"}`}>{s.status}</span>
                             {editable && (
                               <button
@@ -119,6 +164,11 @@ export function SettingsView({
                                 className={button.small}
                               >
                                 {s.status === "Active" ? "Turn off" : "Turn on"}
+                              </button>
+                            )}
+                            {editable && (
+                              <button type="button" disabled={busy === s.id} onClick={() => reset(s)} className={button.small}>
+                                Reset password
                               </button>
                             )}
                           </div>
@@ -150,6 +200,7 @@ export function SettingsView({
                   : [
                       ["Follow-up call time", `${settings.checkinTime} WAT`],
                       ["Supported voice languages", settings.languages.map(languageLabel).join(", ")],
+                      ["CareLine's voice on calls", VOICES.filter((v) => v.id === settings.voice).map((v) => `${v.label}: ${v.about}`)[0] ?? settings.voice],
                       ["SMS escalation for urgent alerts", settings.smsEscalation ? "On" : "Off"],
                       ["Phone", settings.phone],
                       ["Address", settings.address],
@@ -161,6 +212,7 @@ export function SettingsView({
                 </div>
               ))}
             </dl>
+            {!canManage && <p className="text-body-sm text-text-secondary">Only a facility admin can change these settings.</p>}
             {canManage && (
               <form
                 className="flex flex-col gap-gutter-md"
@@ -173,8 +225,10 @@ export function SettingsView({
                       checkin_time: String(f.get("checkin")),
                       languages: f.getAll("languages") as BLanguage[],
                       sms_escalation: f.get("sms") === "on",
+                      voice: f.get("voice") as BVoice,
                       phone: String(f.get("phone")).trim(),
                       address: String(f.get("address")).trim(),
+                      ...(f.get("latitude") && f.get("longitude") ? { latitude: Number(f.get("latitude")), longitude: Number(f.get("longitude")) } : {}),
                     });
                     toast("Facility settings saved");
                     router.refresh();
@@ -194,28 +248,35 @@ export function SettingsView({
                   <legend className="font-label text-label-md text-on-surface mb-1">Supported voice languages</legend>
                   <div className="flex flex-wrap gap-2">
                     {LANGUAGES.map((l) => (
-                      <label
-                        key={l.code}
-                        className="cursor-pointer select-none inline-flex items-center gap-1.5 rounded-full border border-outline-variant bg-surface-card px-3.5 py-1.5 font-label text-label-md text-on-surface transition-all hover:bg-soft-blush has-[:checked]:bg-primary has-[:checked]:border-primary has-[:checked]:text-on-primary has-[:checked]:shadow-[0_8px_18px_-10px_var(--color-glow)] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-primary"
-                      >
-                        <input type="checkbox" name="languages" value={l.code} defaultChecked={settings.languages.includes(l.code)} className="sr-only peer" />
-                        <span aria-hidden="true" className="material-symbols-outlined text-[16px] hidden peer-checked:inline">check</span>
-                        {l.label}
-                      </label>
+                      <Chip key={l.code} name="languages" value={l.code} label={l.label} defaultChecked={settings.languages.includes(l.code)} />
                     ))}
                   </div>
                 </fieldset>
-                <label className="cursor-pointer flex items-center justify-between gap-3 rounded-2xl border border-outline-variant bg-canvas-raised px-3.5 py-3">
-                  <span>
-                    <span className="block font-label text-label-md text-on-surface">SMS escalation for urgent alerts</span>
-                    <span className="block text-body-sm text-text-secondary">Not sending yet: no SMS service is connected. Red alerts still appear on the dashboard.</span>
-                  </span>
-                  <input type="checkbox" name="sms" defaultChecked={settings.smsEscalation} className="sr-only peer" />
-                  <span
-                    aria-hidden="true"
-                    className="relative shrink-0 w-11 h-6 rounded-full bg-outline-variant transition-colors peer-checked:bg-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary after:absolute after:top-0.5 after:left-0.5 after:w-5 after:h-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5"
-                  />
-                </label>
+                <fieldset className="flex flex-col gap-2">
+                  <legend className="font-label text-label-md text-on-surface mb-1">CareLine&rsquo;s voice on calls</legend>
+                  {VOICES.map((v) => (
+                    <div
+                      key={v.id}
+                      className="flex items-center gap-3 rounded-2xl border border-outline-variant bg-canvas-raised px-3.5 py-2.5 transition-colors has-[:checked]:border-primary has-[:checked]:bg-soft-blush/60"
+                    >
+                      <label className="cursor-pointer flex flex-1 items-center gap-3">
+                        <input type="radio" name="voice" value={v.id} defaultChecked={settings.voice === v.id} className="w-4 h-4 shrink-0 border-outline bg-surface-card text-primary checked:bg-primary focus:ring-primary" />
+                        <span>
+                          <span className="block font-label text-label-md text-on-surface">{v.label}</span>
+                          <span className="block text-body-sm text-text-secondary">{v.about}</span>
+                        </span>
+                      </label>
+                      <VoiceSample voice={v.id} />
+                    </div>
+                  ))}
+                  <span className="text-body-sm text-text-secondary">Save, then the next call uses it.</span>
+                </fieldset>
+                <Switch
+                  name="sms"
+                  label="SMS escalation for urgent alerts"
+                  hint="Not sending yet: no SMS service is connected. Red alerts still appear on the dashboard."
+                  defaultChecked={settings.smsEscalation}
+                />
                 <label className="flex flex-col gap-1">
                   <span className="font-label text-label-md text-on-surface">Phone</span>
                   <input name="phone" type="tel" required defaultValue={settings.phone} className={field} />
@@ -224,6 +285,7 @@ export function SettingsView({
                   <span className="font-label text-label-md text-on-surface">Address</span>
                   <input name="address" required minLength={3} maxLength={300} defaultValue={settings.address} className={field} />
                 </label>
+                <WhereWeAre settings={settings} onError={(m) => toast(m, "error")} />
                 <button type="submit" disabled={busy === "settings"} className={`${button.primary} w-full py-2.5`}>
                   {busy === "settings" ? "Saving…" : "Save settings"}
                 </button>
@@ -235,7 +297,7 @@ export function SettingsView({
 
       <Dialog
         open={inviteOpen}
-        title={invited ? "Team member added" : "Add team member"}
+        title={invited ? (invited.reset ? "New password" : "Team member added") : "Add team member"}
         onClose={() => {
           setInviteOpen(false);
           setInvited(null);
@@ -243,7 +305,7 @@ export function SettingsView({
       >
         {invited ? (
           <div className="flex flex-col gap-gutter-md">
-            <p className="text-body-md text-on-surface">{invited.email} can now sign in.</p>
+            <p className="text-body-md text-on-surface">{invited.email} can now sign in{invited.reset ? " with this password" : ""}.</p>
             {invited.password && (
               <div className="p-3 rounded-xl bg-surface-subtle border border-outline-variant flex flex-col gap-1">
                 <span className="font-label text-label-sm text-text-secondary">Temporary password (shown only once)</span>

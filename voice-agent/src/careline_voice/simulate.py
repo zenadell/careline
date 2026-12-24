@@ -34,17 +34,18 @@ async def scenario_green(backend: LocalBackend) -> CallController:
     c = CallController(backend, CallType.CHECKIN, await backend.get_patient("p_funke"))
     _say("AI", "Good morning, this is CareLine calling from Bodija Health Centre. Am I speaking with Funke?")
     _say("Patient", "Yes, it's me. I'm fine, just tired.")
-    _say("AI", "Any strong headache? Blurry eyes? Swelling? Any bleeding or fever?")
-    _say("Patient", "No, none of those. Baby is kicking well.")
+    _say("AI", "(asks one at a time) headache, eyes, swelling, bleeding, fever, belly pain, tablets")
+    _say("Patient", "No, none of those. I take my tablets every day.")
     _tool("record_symptoms", await c.record_symptoms([
         S(code="severe_headache", present=False, confidence=0.95),
         S(code="blurred_vision", present=False, confidence=0.95),
         S(code="swelling_face_hands", present=False, confidence=0.9),
         S(code="vaginal_bleeding", present=False, confidence=0.95),
         S(code="fever", present=False, confidence=0.9),
-        S(code="reduced_fetal_movement", present=False, confidence=0.9, patient_words="baby is kicking well"),
+        S(code="severe_abdominal_pain", present=False, confidence=0.95),
+        S(code="missed_medicine", present=False, confidence=0.9, patient_words="I take my tablets every day"),
     ]))
-    _tool("save_call_summary", c.save_call_summary(
+    _tool("finish_call", c.finish_call(
         "Funke (14 weeks) reports tiredness only, no danger signs. Reminded of visit on 5 Jan."))
     return c
 
@@ -83,7 +84,7 @@ async def scenario_emergency(backend: LocalBackend) -> CallController:
     _say("AI", "Where you dey now? Which junction or mosque dey near you?")
     _say("Caller", "I dey house, near the central mosque for Tudun Wada.")
     _tool("record_location", await c.record_location("near the central mosque for Tudun Wada"))
-    _tool("save_call_summary", c.save_call_summary(
+    _tool("finish_call", c.finish_call(
         "Hauwa (6 days postpartum) called the emergency line with heavy bleeding. At home near Tudun Wada "
         "central mosque. Told to go to clinic now; family and health worker alerted."))
     return c
@@ -108,7 +109,7 @@ async def red_followup(c: CallController) -> None:
     _tool("record_symptoms", await c.record_symptoms([
         S(code="blurred_vision", present=True, confidence=0.9, patient_words="everything dey blur"),
     ]))
-    _tool("save_call_summary", c.save_call_summary(
+    _tool("finish_call", c.finish_call(
         "Amaka (29 weeks) reports severe headache since yesterday, blurred vision, face and leg swelling. "
         "RED. Told to go to Abakpa PHC now; husband and health worker alerted."))
 

@@ -1,12 +1,12 @@
 """The plan's demonstration scenario end to end, plus consent, mother portal and voice API."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from conftest import find_patient, new_patient_body
 
 from app.rules.engine import Observation, evaluate
-from app.services import scheduler
+from app.services import clinical, scheduler
 
 PRE_ECLAMPSIA = [
     {"code": "severe_headache", "present": True, "confidence": 0.9, "patient_words": "my head dey pain me"},
@@ -51,7 +51,7 @@ async def test_demo_scenario_end_to_end(nurse, admin):
     result = r.json()["result"]
     assert result["level"] == "red"
     assert "pre_eclampsia_headache_vision" in result["matched_rules"]
-    assert "family_call:Test Husband" in result["alerts_sent"]
+    assert result["alerts_sent"] == ["dashboard", "health_worker_sms"]  # her family is rung once we know that she cannot come
 
     # 9. A relevant alert appears on the hospital dashboard, with its explanation.
     dash = (await nurse.get("/api/v1/hospital/dashboard")).json()
@@ -63,7 +63,7 @@ async def test_demo_scenario_end_to_end(nurse, admin):
     assert detail["assessment"]["rules_version"].startswith("maternal-danger-signs")
     assert detail["call"]["summary"].startswith("Headache")
 
-    # The emergency contact gets a family alert call.
+    # The call ended without an answer to "can you come?", so the emergency contact is rung.
     fus = (await nurse.get("/api/v1/hospital/follow-ups", params={"status": "scheduled"})).json()
     assert any(f["patient_id"] == pid and f["call_type"] == "family_alert" for f in fus)
     await scheduler.run_once()
@@ -96,7 +96,14 @@ async def test_amber_escalates_to_red_and_never_downgrades(nurse):
     r = await nurse.post(f"/api/v1/dev/calls/{call_id}/simulate", {"symptoms": [
         {"code": "reduced_fetal_movement", "present": True, "confidence": 0.4}]})
     assert r.json()["result"]["level"] == "amber"
-    assert r.json()["result"]["clarify"] == ["reduced_fetal_movement"]
+    assert r.json()["result"]["clarify"] == ["reduced_fetal_movement"] and r.json()["result"]["advice"] == ""
+
+
+async def test_baby_moving_less_is_checked_the_same_day(nurse):
+    pid = (await nurse.post("/api/v1/hospital/patients", new_patient_body())).json()["id"]
+    r = await nurse.post(f"/api/v1/dev/calls/{await _ringing_call(nurse, pid)}/simulate", {"symptoms": [
+        {"code": "reduced_fetal_movement", "present": True, "confidence": 0.9}]})
+    assert r.json()["result"]["level"] == "amber" and "today, not tomorrow" in r.json()["result"]["advice"]
 
 
 async def test_dashboard_and_patient_list(nurse):
@@ -199,6 +206,9 @@ async def test_mother_portal(client):
     assert [r["first_name"] for r in me["records"]] == ["Amaka"]  # only her own record
     assert me["records"][0]["pregnancies"][0]["weeks"] == 29
     assert me["emergency_guidance"]
+    assert (await c.get("/api/v1/hospital/patients")).status_code == 401
+    # Her session copied into the staff cookie still opens nothing.
+    c.http.cookies.set("careline_session", c.http.cookies.get("careline_mother_session"), domain="careline.test")
     assert (await c.get("/api/v1/hospital/patients")).status_code == 403
 
 
@@ -235,6 +245,47 @@ async def test_voice_outbound_call_flow(nurse, voice):
     assert (await voice.get(f"/api/voice/calls/{call_id}/context")).status_code == 409
 
 
+async def test_she_is_called_back_when_she_asked_for_it(nurse, voice, owner_db):
+    """"Call me back in 5 minutes." "I will make sure we follow up." And nobody ever did."""
+    pid = await find_patient(nurse, "Amaka")
+    first = await _ringing_call(nurse, pid)
+    await voice.post(f"/api/voice/calls/{first}/symptoms", json={"symptoms": [
+        {"code": "severe_headache", "present": False, "confidence": 0.9},
+        {"code": "other", "present": True, "confidence": 0.9, "patient_words": "dizzy now and then"}]})
+    assert (await voice.post(f"/api/voice/calls/{first}/complete", json={"call_back_minutes": -1})).status_code == 422
+    now = datetime.now(timezone.utc)
+    await voice.post(f"/api/voice/calls/{first}/complete", json={"summary": "Had to go.", "call_back_minutes": 5})
+    todo = (await nurse.get("/api/v1/hospital/follow-ups?status=scheduled")).json()
+    booked = [f for f in todo if f["reason"] == "She asked to be called back"]
+    assert len(booked) == 1 and 4.5 < (datetime.fromisoformat(booked[0]["scheduled_at"]) - now).total_seconds() / 60 < 5.5
+
+    await owner_db.execute("UPDATE follow_ups SET scheduled_at = now() WHERE id = $1", booked[0]["id"])
+    await scheduler.run_once()
+    again = next(c for c in (await nurse.get(f"/api/v1/hospital/calls?patient_id={pid}")).json() if c["status"] == "ringing")
+    ctx = (await voice.get(f"/api/voice/calls/{again['id']}/context")).json()
+    assert ctx["reason"] == "She asked to be called back"
+    assert {(t["code"], t["present"]) for t in ctx["told_earlier"]} == {("severe_headache", False), ("other", True)}
+    await voice.post(f"/api/voice/calls/{again['id']}/complete", json={"summary": "Done."})
+
+
+async def test_her_husband_says_when_she_is_back(nurse, voice, owner_db):
+    """One more call at that time, not that one and the usual second try. And "tomorrow" is not at 6 in the morning."""
+    pid = await find_patient(nurse, "Amaka")
+    now = datetime.now(timezone.utc)
+    for minutes in (20, 11 * 60):
+        call_id = await _ringing_call(nurse, pid)
+        await voice.post(f"/api/voice/calls/{call_id}/complete", json={"outcome": "no_answer", "call_back_minutes": minutes})
+        todo = [f for f in (await nurse.get("/api/v1/hospital/follow-ups?status=scheduled")).json()
+                if f["patient_id"] == pid and f["last_error"]]
+        at = datetime.fromisoformat(todo[0]["scheduled_at"])
+        assert len(todo) == 1
+        if minutes == 20:
+            assert 19 < (at - now).total_seconds() / 60 < 21
+        else:
+            assert 8 <= at.astimezone(clinical.LAGOS).hour < 20
+        await owner_db.execute("UPDATE follow_ups SET status = 'cancelled' WHERE id = $1", todo[0]["id"])
+
+
 async def test_voice_inbound_emergency(voice, nurse):
     r = await voice.post("/api/voice/calls/inbound", json={"caller_phone": "0800 000 0005"})
     assert r.status_code == 201
@@ -260,6 +311,8 @@ O = Observation
     ([O("heavy_bleeding_after_birth", True, .7)], "red", "postpartum_haemorrhage"),
     ([O("fever", True, .9), O("foul_smelling_discharge", True, .9)], "red", "maternal_sepsis"),
     ([O("baby_fever", True, .9), O("baby_not_feeding", True, .9)], "red", "newborn_sepsis"),
+    ([O("baby_not_feeding", True, .9)], "red", "newborn_not_feeding"),
+    ([O("baby_fever", True, .9)], "red", "newborn_fever"),
     ([O("severe_headache", True, .9)], "amber", "warning_severe_headache"),
     ([O("vaginal_bleeding", True, .3)], "amber", "uncertain_vaginal_bleeding"),
     ([O("vaginal_bleeding", False, .9)], "green", None),

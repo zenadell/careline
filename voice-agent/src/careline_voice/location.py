@@ -15,6 +15,9 @@ _STOP = {
 }
 
 MATCH_THRESHOLD = 0.5
+# "At home", "I dey my house". Not "at my sister's house", and not "I'm not at home".
+_HOME = re.compile(r"\b(at|for|in|dey) (my |our |the )?(home|house)\b|^\W*(yes\W+)?(my |our )?(home|house)\b", re.IGNORECASE)
+_AWAY = re.compile(r"\b(not|no|never|left|far|outside|isn['’]?t)\b", re.IGNORECASE)
 
 
 def _tokens(text: str) -> set[str]:
@@ -35,6 +38,8 @@ def _fuzzy_overlap(said: set[str], known: set[str]) -> float:
 
 def match_location(said: str, address: str, landmark: str) -> tuple[bool, float]:
     """Return (matches_registered_place, score 0..1)."""
+    if _HOME.search(said) and not _AWAY.search(said):
+        return True, 1.0
     said_t = _tokens(said)
     if not said_t:
         return False, 0.0

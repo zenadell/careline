@@ -18,6 +18,7 @@ export default async function CallsPage({ searchParams }: PageProps<"/calls">) {
       calls={calls}
       opened={opened}
       openId={wanted ?? calls[0]?.id}
+      chosen={Boolean(wanted)}
       page={page}
       pager={<Pager page={page} total={total} basePath="/calls" noun="calls" />}
     />

@@ -4,16 +4,16 @@ row-level security confines every query to the signed-in user's facility."""
 from __future__ import annotations
 
 import json
-import secrets
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from sqlalchemy import case, exists, func, or_, select
+from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..config import get_settings
 from ..crypto import hash_password, mask_phone, phone_index
 from ..db import TenantContext, get_db, transaction
 from ..models import (
@@ -46,13 +46,15 @@ from ..schemas import (
     PatientRegisterIn,
     PatientUpdateIn,
     ResolveIn,
+    SignInCodeIn,
     StaffIn,
     StaffUpdateIn,
 )
-from ..security import ROLE_PERMISSIONS, Principal, client_ip, hospital_user, require
+from ..security import ROLE_PERMISSIONS, Principal, client_ip, hospital_user, new_password, require, reset_password
 from ..services import appointments as visits
-from ..services import audit, reports, scheduler
-from ..services.scheduler import latest_consent
+from ..services import audit, call_settings, case_report, clinical, reports, scheduler, sign_in, voice_line
+from ..services import help as getting_help
+from ..services.consent import latest_consent
 
 router = APIRouter(prefix="/api/v1/hospital", tags=["hospital"])
 
@@ -138,7 +140,7 @@ async def add_staff(body: StaffIn, request: Request, p: Principal = Depends(requ
     user = (await db.execute(select(User).where(func.lower(User.email) == body.email.lower()))).scalar_one_or_none()
     temp_password = None
     if user is None:
-        temp_password = secrets.token_urlsafe(12) + "aA1!"
+        temp_password = new_password()
         user = User(email=body.email.lower(), full_name=body.full_name, password_hash=hash_password(temp_password),
                     must_change_password=True)
         db.add(user)
@@ -170,6 +172,25 @@ async def update_staff(user_id: uuid.UUID, body: StaffUpdateIn, request: Request
         m.is_active = body.is_active
     await _audit(db, p, request, "staff.updated", "user", user_id, role=m.role, is_active=m.is_active)
     return {"ok": True}
+
+
+@router.post("/staff/{user_id}/reset-password")
+async def reset_staff_password(user_id: uuid.UUID, request: Request, p: Principal = Depends(require("staff:manage")),
+                               db: AsyncSession = Depends(get_db)):
+    if user_id == p.user_id:
+        raise HTTPException(400, "Change your own password from the sign-in page")
+    if (await db.execute(select(Membership.id).where(Membership.user_id == user_id))).first() is None:
+        raise HTTPException(404, "Staff member not found")
+    # A new password opens every facility this person works at, so one facility may not hand it out alone.
+    async with transaction(TenantContext(scope="auth")) as every:
+        places = (await every.execute(select(func.count()).select_from(Membership)
+                                      .where(Membership.user_id == user_id))).scalar_one()
+    if places > 1:
+        raise HTTPException(409, "This person also works at another facility. Ask the CareLine team to reset the password.")
+    password = await reset_password(db, await db.get(User, user_id))
+    await _audit(db, p, request, "staff.password_reset", "user", user_id)
+    return {"temporary_password": password,
+            "note": "Share the temporary password securely. It must be changed at the next sign-in."}
 
 
 # --- patients --------------------------------------------------------------------------------
@@ -250,7 +271,8 @@ async def register_patient(body: PatientRegisterIn, request: Request,
     if body.emergency_contact:
         ec = body.emergency_contact
         db.add(EmergencyContact(hospital_id=p.hospital_id, patient_id=pt.id, name=ec.name,
-                                relationship=ec.relationship, phone=ec.phone, language=ec.language))
+                                relationship=ec.relationship, phone=ec.phone, phone_index=phone_index(ec.phone),
+                                language=ec.language))
     scheduled = 0
     if body.auto_schedule_checkins and c.automated_calls:
         # One check-in in 2 days' time, then one 2 days before each later visit.
@@ -303,6 +325,7 @@ async def get_patient(patient_id: uuid.UUID, request: Request, p: Principal = De
         "patient": {"id": str(pt.id), "hospital_number": pt.hospital_number, "full_name": pt.full_name,
                     "phone": pt.phone, "date_of_birth": pt.date_of_birth, "language": pt.language,
                     "address": pt.address, "landmark": pt.landmark, "status": pt.status,
+                    "phone_checked_at": pt.phone_checked_at,
                     "assigned_to": str(pt.assigned_to) if pt.assigned_to else None},
         "pregnancies": [{"id": str(g.id), "lmp": g.lmp, "edd": g.edd, "status": g.status, "gravida": g.gravida,
                          "parity": g.parity, "delivery_date": g.delivery_date,
@@ -310,6 +333,7 @@ async def get_patient(patient_id: uuid.UUID, request: Request, p: Principal = De
                         for g in pgs],
         "emergency_contacts": [{"name": c.name, "relationship": c.relationship, "phone": c.phone,
                                 "language": c.language} for c in contacts],
+        "no_phone_line": get_settings().telephony == "simulated",  # their calls are answered on /mother and /family
         "consent": current_consent,
         "appointments": [{"id": str(a.id), "kind": a.kind, "contact_number": a.contact_number,
                           "gestational_week": a.gestational_week, "date": a.scheduled_for,
@@ -319,7 +343,34 @@ async def get_patient(patient_id: uuid.UUID, request: Request, p: Principal = De
         "calls": [_call_row(c, pt.full_name) for c in calls],
         "alerts": [_alert_row(a, pt.full_name, pt.hospital_number) for a in alerts],
         "timeline": timeline,
+        "report": await case_report.latest(db, list(calls)),
     }
+
+
+@router.post("/patients/{patient_id}/phone-checked")
+async def phone_checked(patient_id: uuid.UUID, request: Request, p: Principal = Depends(require("patients:write")),
+                        db: AsyncSession = Depends(get_db)):
+    """The nurse rang the number while she was at the desk, and her phone rang."""
+    pt = await _patient_or_404(db, patient_id)
+    pt.phone_checked_at = datetime.now(timezone.utc)
+    await _audit(db, p, request, "patient.phone_checked", "patient", pt.id)
+    return {"phone_checked_at": pt.phone_checked_at}
+
+
+@router.post("/patients/{patient_id}/sign-in-code")
+async def sign_in_code(patient_id: uuid.UUID, body: SignInCodeIn, request: Request,
+                       p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db)):
+    """A code for her, or for her emergency contact, to sign in on their own phone. Shown to the nurse once."""
+    pt = await _patient_or_404(db, patient_id)
+    name, phone, page = pt.full_name, pt.phone, "/mother"
+    if body.who == "contact":
+        ec = (await db.execute(select(EmergencyContact).where(EmergencyContact.patient_id == pt.id))).scalars().first()
+        if ec is None:
+            raise HTTPException(409, "She has no emergency contact yet")
+        name, phone, page = ec.name, ec.phone, "/family"
+    code = await sign_in.give_code(db, phone)
+    await _audit(db, p, request, "patient.sign_in_code_given", "patient", pt.id, who=body.who)
+    return {"name": name, "phone": phone, "code": code, "page": page}
 
 
 @router.patch("/patients/{patient_id}")
@@ -340,6 +391,8 @@ async def update_patient(patient_id: uuid.UUID, body: PatientUpdateIn, request: 
             setattr(pt, field, v)
             changed.append(field)
     if body.phone:
+        if phone_index(body.phone) != pt.phone_index:
+            pt.phone_checked_at = None
         pt.phone, pt.phone_index = body.phone, phone_index(body.phone)
         changed.append("phone")
     await _audit(db, p, request, "patient.updated", "patient", pt.id, fields=changed)
@@ -468,10 +521,17 @@ async def call_now(patient_id: uuid.UUID, request: Request, p: Principal = Depen
     # audit lock in its own transactions) can claim it right away. Doing this from the request's
     # transaction, or from a background task that runs before that transaction ends, deadlocks.
     async with transaction(TenantContext(hospital_id=p.hospital_id)) as db:
+        busy = (await db.execute(select(Call.id).where(
+            Call.patient_id == patient_id, Call.call_type == "checkin", Call.status.in_(("ringing", "in_progress")),
+            Call.created_at > datetime.now(timezone.utc) - timedelta(minutes=5)).limit(1))).first()
+        if busy:
+            raise HTTPException(409, "CareLine is already calling this patient. See the Calls page.")
         fu, pt = await _schedule(db, p, request, patient_id, datetime.now(timezone.utc), "Call now (staff request)")
         row = _followup_row(fu, pt.full_name, pt.hospital_number)
     await scheduler.run_once()
-    return row
+    async with transaction(TenantContext(hospital_id=p.hospital_id)) as db:
+        call_id = (await db.execute(select(Call.id).where(Call.follow_up_id == uuid.UUID(row["id"])))).scalar()
+    return row | {"call_id": str(call_id) if call_id else None}  # null when blocked, e.g. no consent
 
 
 @router.post("/follow-ups/{follow_up_id}/cancel")
@@ -507,8 +567,10 @@ async def get_call(call_id: uuid.UUID, request: Request, p: Principal = Depends(
                                     .order_by(Assessment.created_at))).scalars().all()
     patient = await db.get(Patient, call.patient_id) if call.patient_id else None
     await _audit(db, p, request, "call.viewed", "call", call.id)
+    waking_up = call.status == "ringing" and call.provider == "simulated" and \
+        not voice_line.may_ring(call, (await call_settings.load(db)).agent_place)
     return {
-        **_call_row(call, patient.full_name if patient else None),
+        **_call_row(call, patient.full_name if patient else None), "getting_ready": waking_up,
         "caller_phone": call.caller_phone, "language": call.language, "summary": call.summary,
         "transcript": json.loads(call.transcript) if call.transcript else [],
         "location": call.location, "location_matched": call.location_matched,
@@ -516,6 +578,7 @@ async def get_call(call_id: uuid.UUID, request: Request, p: Principal = Depends(
                       "patient_words": s.patient_words, "at": s.created_at} for s in symptoms],
         "assessments": [{"level": a.level, "rules_version": a.rules_version, "matched_rules": a.matched_rules,
                          "explanation": a.explanation, "clarify": a.clarify, "at": a.created_at} for a in assessments],
+        "report": await case_report.of_call(db, call),
     }
 
 
@@ -528,7 +591,10 @@ def _alert_select():
 
 
 def _alert_row(a: Alert, name: str | None = None, number: str | None = None, rules: list | None = None) -> dict:
-    return {"id": str(a.id), "patient_id": str(a.patient_id) if a.patient_id else None, "patient_name": name,
+    sent = json.loads(a.handover) if a.handover else None  # another facility sent her here
+    return {"id": str(a.id), "patient_id": str(a.patient_id) if a.patient_id else None,
+            "patient_name": sent["name"] if sent else name, "from_facility": sent["from"]["name"] if sent else None,
+            "can_go": a.can_go, "family": a.family, "take_over_at": a.take_over_at,
             "hospital_number": number, "source": a.source, "matched_rules": rules or [],
             "call_id": str(a.call_id) if a.call_id else None, "severity": a.severity, "status": a.status, "explanation": a.explanation,
             "assigned_to": str(a.assigned_to) if a.assigned_to else None, "created_at": a.created_at,
@@ -546,8 +612,9 @@ async def list_alerts(response: Response,
         stmt = stmt.where(Alert.status != "resolved")
     elif status != "all":
         stmt = stmt.where(Alert.status == status)
-    # Unresolved first, then red, then oldest: the longest-waiting danger case is always at the top.
-    stmt = stmt.order_by(Alert.status == "resolved", (Alert.severity == "red").desc(), Alert.created_at, Alert.id)
+    # Unresolved first, then those nobody is bringing, then red, then oldest: the longest-waiting danger case is at the top.
+    stmt = stmt.order_by(Alert.status == "resolved", and_(Alert.status == "open", Alert.take_over_at.is_not(None)).desc(),
+                         (Alert.severity == "red").desc(), Alert.created_at, Alert.id)
     return [_alert_row(*r) for r in await _page(db, response, stmt, limit, offset)]
 
 
@@ -571,9 +638,14 @@ async def get_alert(alert_id: uuid.UUID, request: Request, p: Principal = Depend
     if pt:
         c = (await db.execute(select(EmergencyContact).where(EmergencyContact.patient_id == pt.id))).scalars().first()
         contact = {"name": c.name, "relationship": c.relationship, "phone": c.phone} if c else None
+    to = await db.get(Hospital, a.go_to_id) if a.go_to_id else None
     sent = (await db.execute(select(Notification).where(Notification.alert_id == a.id))).scalars().all()
     notes = (await db.execute(select(AlertNote, User.full_name).join(User, User.id == AlertNote.author_id)
                               .where(AlertNote.alert_id == a.id).order_by(AlertNote.created_at))).all()
+    said = await clinical.what_she_said(db, call.id) if call else {}
+    family = await getting_help.family_calls(db, a)
+    done = await getting_help.what_was_done(db, a, call)
+    report = await case_report.of_call(db, call) if call else None
     await _audit(db, p, request, "alert.viewed", "alert", a.id)
     return {
         **_alert_row(a, pt.full_name if pt else None, pt.hospital_number if pt else None,
@@ -582,12 +654,20 @@ async def get_alert(alert_id: uuid.UUID, request: Request, p: Principal = Depend
         "notes": [_note_row(n, author) for n, author in notes],
         "patient": {"id": str(pt.id), "full_name": pt.full_name, "phone": pt.phone, "address": pt.address,
                     "landmark": pt.landmark, "hospital_number": pt.hospital_number} if pt else None,
+        "go_to": {"name": to.name, "address": to.address, "phone": to.phone, "here": to.id == a.hospital_id} if to else None,
+        "handover": json.loads(a.handover) if a.handover else None,
         "emergency_contact": contact,
         "call": {"id": str(call.id), "call_type": call.call_type, "summary": call.summary, "location": call.location,
                  "caller_phone": call.caller_phone, "location_matched": call.location_matched} if call else None,
         "assessment": {"level": assessment.level, "rules_version": assessment.rules_version,
                        "matched_rules": assessment.matched_rules, "explanation": assessment.explanation}
         if assessment else None,
+        "said": case_report.said_rows(said),
+        "to_do": report["to_do"] if report else [], "not_asked": report["not_asked"] if report else [], "why": report["why"] if report else [],
+        "done": done,
+        "family_calls": [{"id": str(c.id), "at": c.created_at, "answered_at": c.started_at, "ended_at": c.ended_at, "status": c.status,
+                          "summary": c.summary, "transcript": json.loads(c.transcript) if c.transcript else []} for c in family],
+        "no_phone_line": get_settings().telephony == "simulated",
         "notifications": [{"channel": n.channel, "recipient": n.recipient, "status": n.status} for n in sent],
     }
 
@@ -618,6 +698,7 @@ async def acknowledge(alert_id: uuid.UUID, request: Request, p: Principal = Depe
     a.status, a.acknowledged_by, a.acknowledged_at = "acknowledged", p.user_id, datetime.now(timezone.utc)
     a.assigned_to = a.assigned_to or p.user_id
     await _audit(db, p, request, "alert.acknowledged", "alert", a.id)
+    await getting_help.staff_have_it(db, a, closed=False, actor=str(p.user_id))
     return _alert_row(a)
 
 
@@ -646,6 +727,7 @@ async def resolve(alert_id: uuid.UUID, body: ResolveIn, request: Request, p: Pri
     a.status, a.resolved_by, a.resolved_at = "resolved", p.user_id, t
     a.resolution_action, a.resolution_note = body.action, body.note
     await _audit(db, p, request, "alert.resolved", "alert", a.id, resolution=body.action)
+    await getting_help.staff_have_it(db, a, closed=True, actor=str(p.user_id))
     return _alert_row(a)
 
 
@@ -709,7 +791,8 @@ async def facility_reports(days: int = Query(30, ge=1, le=366), p: Principal = D
 
 def _settings_row(h: Hospital) -> dict:
     return {"name": h.name, "checkin_time": visits.hhmm(h.checkin_time), "languages": h.languages,
-            "sms_escalation": h.sms_escalation, "phone": h.phone, "address": h.address}
+            "sms_escalation": h.sms_escalation, "voice": h.voice, "phone": h.phone, "address": h.address,
+            "latitude": h.latitude, "longitude": h.longitude}
 
 
 @router.get("/settings")

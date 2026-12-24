@@ -43,6 +43,7 @@ export const adminNav: NavSection[] = [
     items: [
       { href: "/admin", label: "Dashboard", icon: "space_dashboard" },
       { href: "/admin/facilities", label: "Facilities", icon: "local_hospital", badge: "pending" },
+      { href: "/admin/call-settings", label: "Call settings", icon: "phone_in_talk" },
       { href: "/admin/users", label: "Users", icon: "group" },
     ],
   },

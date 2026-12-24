@@ -13,7 +13,8 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   // Let phones on the same Wi-Fi (e.g. an iPhone opening http://192.168.0.94:3000)
   // load the dev server's JavaScript. Without this the page shows but never responds.
-  allowedDevOrigins: ["192.168.0.94", "192.168.*.*", "10.*.*.*"],
+  // 172.16 to 172.31: among others the hotspot of an iPhone (172.20.10.x).
+  allowedDevOrigins: ["192.168.*.*", "10.*.*.*", ...Array.from({ length: 16 }, (_, i) => `172.${16 + i}.*.*`)],
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

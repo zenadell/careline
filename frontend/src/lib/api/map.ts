@@ -6,6 +6,7 @@ import type {
   Alert,
   Appointment,
   CallRecord,
+  CaseReport,
   FollowUp,
   FollowUpQueue,
   Labelled,
@@ -14,7 +15,7 @@ import type {
   TimelineEvent,
   TranscriptLine,
 } from "../types";
-import type { BAlertDetail, BAlertRow, BAppointment, BCallDetail, BCallRow, BFollowUp, BLanguage, BPatientDetail, BPatientRow, BRole, BStaff } from "./backend";
+import type { BAlertDetail, BAlertRow, BAppointment, BCallDetail, BCallRow, BFollowUp, BHandover, BLanguage, BPatientDetail, BPatientRow, BReport, BRole, BStaff, BVoice } from "./backend";
 
 /* ---------- Formatting (all times shown in West Africa Time) ---------- */
 
@@ -70,6 +71,13 @@ export const LANGUAGES: { code: BLanguage; label: string }[] = [
   { code: "ig", label: "Igbo" },
 ];
 export const languageLabel = (code: string) => LANGUAGES.find((l) => l.code === code)?.label ?? code;
+
+/** The voices a facility can choose for its calls. Samples: public/voices/<id>.mp3 */
+export const VOICES: { id: BVoice; label: string; about: string }[] = [
+  { id: "en-ke-podcaster-1", label: "Voice 1", about: "Warm and lively, East African woman" },
+  { id: "en-za-csagent-7", label: "Voice 2", about: "Calm and friendly, South African woman" },
+];
+export const voiceLabel = (id: string) => VOICES.find((v) => v.id === id)?.label ?? id;
 
 export const ROLES: { code: BRole; label: string }[] = [
   { code: "hospital_admin", label: "Facility Admin" },
@@ -196,6 +204,7 @@ export function mapPatientDetail(d: BPatientDetail, facility: string, staffNames
     programme: pg?.status === "active" ? `Antenatal Programme (${pg.gestational_weeks} weeks)` : pg?.status === "delivered" ? "Postnatal Programme" : "Antenatal Programme",
     language: languageLabel(p.language),
     consent,
+    phoneChecked: p.phone_checked_at ? fmtDateTime(p.phone_checked_at) : undefined,
     consentFlags: d.consent,
     facility,
     emergencyContact: ec ? { name: ec.name, relationship: ec.relationship, phone: ec.phone } : { name: "—", relationship: "", phone: "—" },
@@ -209,6 +218,7 @@ export function mapPatientDetail(d: BPatientDetail, facility: string, staffNames
         : "No upcoming clinic contacts scheduled.",
     },
     openAlert,
+    report: d.report ? mapReport(d.report) : undefined,
     timeline: d.timeline.map((e, i) => {
       const missed = e.kind === "call" && /no_answer|failed/.test(e.text);
       return {
@@ -232,6 +242,17 @@ function alertStatus(a: BAlertRow): Labelled {
   return { label: "Unacknowledged", tone: a.severity === "red" ? "critical" : "warning" };
 }
 
+/** How she gets to a hospital, in one line. */
+function gettingThere(a: BAlertRow): Labelled | undefined {
+  if (a.severity !== "red" || a.source === "callback_request") return undefined;
+  if (a.take_over_at) return { label: a.family === "cannot" ? "Her family cannot bring her" : a.family === "not_reached" ? "Her family does not answer" : "Nobody can bring her", tone: "critical" };
+  if (a.family === "hospital") return { label: "The hospital nearest to her has taken charge", tone: "success" };
+  if (a.family === "coming") return { label: "Her family is bringing her", tone: "success" };
+  if (a.family === "calling") return { label: "CareLine is calling her family", tone: "warning" };
+  if (a.can_go) return { label: "She is coming by herself", tone: "success" };
+  return a.family === "waiting" ? { label: "CareLine is asking her if she can come", tone: "warning" } : undefined;
+}
+
 export function mapAlertRow(a: BAlertRow, ctx: { staffNames: Map<string, string> }): Alert {
   const explanation = a.explanation.join(" ");
   const first = a.explanation[0] ?? "Danger sign reported";
@@ -241,10 +262,10 @@ export function mapAlertRow(a: BAlertRow, ctx: { staffNames: Map<string, string>
     id: a.id,
     ref: shortRef("ALERT", a.id),
     patientId: a.patient_id ?? "",
-    patientRef: a.hospital_number ?? "Unregistered caller",
+    patientRef: a.hospital_number ?? (a.from_facility ? `From ${a.from_facility}` : "Unregistered caller"),
     patientName: a.patient_name ?? "Unknown caller",
     level: a.severity === "red" ? "critical" : "review",
-    category: a.source === "callback_request" ? "Callback request" : a.severity === "red" ? "Danger sign — urgent" : "Needs clinical review",
+    category: a.source === "callback_request" ? "Callback request" : a.source === "referral" ? "Danger sign — sent to you, the nearest hospital" : a.severity === "red" ? "Danger sign — urgent" : "Needs clinical review",
     title: titlePart,
     symptoms: titlePart,
     symptomChips: [],
@@ -253,6 +274,9 @@ export function mapAlertRow(a: BAlertRow, ctx: { staffNames: Map<string, string>
     state: a.status,
     detected: fmtDateTime(a.created_at),
     source: a.source,
+    takeCharge: !!a.take_over_at && a.status === "open",
+    gettingThere: gettingThere(a),
+    fromFacility: a.from_facility ?? undefined,
     callId: a.call_id ?? undefined,
     callSummary: explanation,
     ruleCode: a.matched_rules.join(", ") || "—",
@@ -267,6 +291,87 @@ export function mapAlertRow(a: BAlertRow, ctx: { staffNames: Map<string, string>
 /** The same words for the same symptom, recorded more than once in a call, are shown once. */
 function uniqueQuotes<T extends { code: string; patient_words: string }>(symptoms: T[]): T[] {
   return [...new Map(symptoms.filter((s) => s.patient_words).map((s) => [`${s.code}|${s.patient_words}`, s])).values()];
+}
+
+/** A patient of another facility who is on her way here: all that is known about her here is what that facility sent. */
+function fromAnotherFacility(h: BHandover | null): Partial<Alert> {
+  if (!h) return {};
+  const facts: [string, string][] = [
+    ["Phone Number", h.phone],
+    ["Age", h.age != null ? `${h.age} years` : ""],
+    ["Pregnancy", h.weeks != null ? `${h.weeks} weeks` : h.delivered_on ? `Gave birth ${fmtDate(h.delivered_on)}` : ""],
+    ["Language", languageLabel(h.language)],
+    ["Where She Is", h.location],
+  ];
+  return {
+    handover: { facts: facts.filter(([, v]) => v), summary: h.summary, fromPhone: h.from.phone },
+    symptoms: h.said.map((s) => s.sign).join(", "),
+    symptomChips: h.said.map((s) => s.sign),
+    callSummary: h.summary,
+    excerpt: h.said.filter((s) => s.words).map((s) => ({ speaker: "patient" as const, label: `Patient • ${s.sign}`, time: "", text: s.words, flagged: true })),
+  };
+}
+
+const FAMILY_CALL: Record<string, string> = { queued: "is being rung", ringing: "phone is ringing", in_progress: "is talking to CareLine now", completed: "was told", no_answer: "did not pick up", failed: "the call broke off" };
+
+function mapFamilyCall(c: BAlertDetail["family_calls"][number], who: string): NonNullable<Alert["familyCalls"]>[number] {
+  return {
+    id: c.id,
+    title: `${fmtTime(c.at)} • ${who}${c.status === "ringing" ? "’s" : c.status === "failed" ? ":" : ""} ${FAMILY_CALL[c.status] ?? humanize(c.status)}`,
+    summary: c.answered_at ? (c.summary ?? "") : "",
+    lines: c.transcript
+      .filter((t) => t.role !== "system" && t.text)
+      .map((t, i) => {
+        const them = /user|patient|caller/i.test(t.role ?? "");
+        return { speaker: them ? "patient" : "assistant", label: them ? who : "CareLine", time: t.at ? fmtTime(t.at) : `#${i + 1}`, text: t.text ?? "" };
+      }),
+  };
+}
+
+/** "Strong", "Still there", "Since yesterday". What she was not asked is said too: the nurse then asks it. */
+function saidDetails(s: BAlertDetail["said"][number]): string[] {
+  const since = s.since.replace(/^since\s+/i, "");
+  return [
+    s.strong === true ? "Strong" : s.strong === false ? "Not strong" : "",
+    s.still_there === true ? "Still there" : s.still_there === false ? "Has passed" : "",
+    since && (/^for\b/i.test(since) ? humanize(since) : `Since ${since}`),
+    s.sure ? "" : "She was not sure",
+  ].filter(Boolean);
+}
+
+export function mapReport(r: BReport): CaseReport {
+  return {
+    callId: r.call_id,
+    when: fmtDateTime(r.at),
+    level: r.level,
+    title: r.title,
+    summary: r.summary,
+    why: r.why,
+    ruleIds: r.rule_ids,
+    rules: r.rules,
+    said: r.said.map((s) => ({ sign: s.sign, words: s.words, details: saidDetails(s) })),
+    denied: r.denied,
+    notAsked: r.not_asked,
+    toDo: r.to_do,
+    done: r.done.map((d) => ({ time: fmtTime(d.at), text: d.text })),
+    family: r.family.map((f) => ({
+      callId: f.call_id,
+      title: `${fmtTime(f.at)} • ${f.name.split(" ")[0]}${f.relationship ? ` (${f.relationship})` : ""}${f.status === "ringing" ? ": the" : f.status === "failed" ? ":" : ""} ${FAMILY_CALL[f.status] ?? humanize(f.status)}`,
+      summary: f.answered ? f.summary : "",
+      words: f.words,
+      phone: f.phone,
+    })),
+    goesTo: r.goes_to ? { name: r.goes_to.name, address: r.goes_to.address ?? "", phone: r.goes_to.phone ?? "", here: r.goes_to.here } : undefined,
+    location: r.location ? `${r.location}${r.location_matched ? " (matches the address on file)" : r.location_matched === false ? " (not the address on file)" : ""}` : "",
+    alertId: r.alert_id ?? undefined,
+    alertOpen: Boolean(r.alert_id) && r.alert_status !== "resolved",
+  };
+}
+
+/** Her family's phone rings, or somebody is on the line with them. After a while it is over, whatever the record says. */
+function isLive(a: BAlertDetail): boolean {
+  if (a.status === "resolved" || a.severity !== "red" || Date.now() - Date.parse(a.created_at) > 20 * 60_000) return false;
+  return gettingThere(a)?.tone === "warning" || a.family_calls.some((c) => !c.ended_at);
 }
 
 export function mapAlertDetail(a: BAlertDetail, call: BCallDetail | null, ctx: { staffNames: Map<string, string>; symptomLabels?: Record<string, string> }): Alert {
@@ -288,7 +393,18 @@ export function mapAlertDetail(a: BAlertDetail, call: BCallDetail | null, ctx: {
     patientContact: a.patient
       ? { phone: a.patient.phone, address: [a.patient.address, a.patient.landmark].filter(Boolean).join(" • ") || "—" }
       : undefined,
-    emergencyContact: a.emergency_contact ?? undefined,
+    emergencyContact: a.emergency_contact ?? a.handover?.contact ?? undefined,
+    goTo: a.go_to ? { name: a.go_to.name, address: a.go_to.address ?? "", phone: a.go_to.phone ?? "", here: a.go_to.here } : undefined,
+    toDo: a.to_do,
+    notAsked: a.not_asked,
+    why: a.why,
+    said: a.said.map((s) => ({ sign: s.sign, words: s.words, details: saidDetails(s) })),
+    denied: [...new Set((call?.symptoms ?? []).filter((s) => !s.present && !codes.includes(s.code)).map((s) => label(s.code)))],
+    done: a.done.map((d) => ({ time: fmtTime(d.at), text: d.text })),
+    familyCalls: a.family_calls.map((c) => mapFamilyCall(c, a.emergency_contact?.name.split(" ")[0] ?? "Her family")),
+    live: isLive(a),
+    noPhoneLine: a.no_phone_line,
+    ...fromAnotherFacility(a.handover),
     notifications: a.notifications.map((n) => `${humanize(n.channel)} → ${n.recipient} (${n.status})`),
   };
 }
@@ -316,6 +432,24 @@ function duration(c: BCallRow) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+/** What staff should do about a call that raised no alert. Only unanswered outbound calls are retried by the scheduler. */
+function callFollowUp(c: BCallRow): Labelled {
+  if (c.status === "queued" || c.status === "ringing" || c.status === "in_progress") return { label: "Call not finished", tone: "neutral" };
+  if (c.status === "no_answer" && c.direction === "outbound") return { label: "Up to 3 tries", tone: "neutral" };
+  if (c.status === "no_answer" || c.status === "failed") return { label: "Call back", tone: "warning" };
+  return { label: "No action needed", tone: "neutral" };
+}
+
+/** What is happening on an unfinished call. Staff never answer it: the patient or her family does. */
+function liveCall(c: BCallRow & Partial<Pick<BCallDetail, "getting_ready">>): CallRecord["live"] {
+  const family = c.call_type === "family_alert";
+  const who = `${c.patient_name ?? "The caller"}${family ? "’s emergency contact" : ""}`;
+  if (c.status === "in_progress") return { title: `${who} is talking to CareLine now`, text: "The transcript, symptoms and any alert appear here when the call ends." };
+  if (c.getting_ready) return { title: "Getting CareLine ready…", text: `${who}’s phone rings in a moment.` };
+  if (c.status === "ringing" || c.status === "queued") return { title: `Calling ${who}…`, text: `Waiting for ${family ? "them" : "her"} to answer. You don’t need to do anything: the CareLine assistant does the talking.` };
+  return undefined;
+}
+
 export function mapCallRow(c: BCallRow, alertByCall: Map<string, BAlertRow>): CallRecord {
   const alert = alertByCall.get(c.id);
   return {
@@ -328,11 +462,12 @@ export function mapCallRow(c: BCallRow, alertByCall: Map<string, BAlertRow>): Ca
     purpose: CALL_PURPOSE[c.call_type] ?? humanize(c.call_type),
     outcome: CALL_OUTCOME[c.status] ?? { label: humanize(c.status), tone: "neutral" },
     completed: c.status === "completed",
+    live: liveCall(c),
     followUpStatus: alert
       ? alert.status === "resolved"
         ? { label: "Alert resolved", tone: "success" }
         : { label: alert.severity === "red" ? "Urgent alert open" : "Review alert open", tone: alert.severity === "red" ? "critical" : "warning" }
-      : { label: c.status === "no_answer" || c.status === "failed" ? "Retry per schedule" : "No action needed", tone: "neutral" },
+      : callFollowUp(c),
     channel: `${c.direction === "outbound" ? "Outbound" : "Inbound"} • ${humanize(c.provider)}`,
     transcript: [],
     summary: "",
@@ -355,7 +490,7 @@ export function mapCallDetail(c: BCallDetail, alertByCall: Map<string, BAlertRow
   const denied = new Set(c.symptoms.filter((s) => !reported.has(s.code)).map((s) => s.code));
   const transcript: TranscriptLine[] = c.transcript.map((t, i) => {
     const patient = /user|patient|caller/i.test(t.role ?? "");
-    return { speaker: patient ? "patient" : "assistant", label: patient ? "Patient" : t.role === "system" ? "System" : "CareLine", time: t.at ? fmtTime(t.at) : `#${i + 1}`, text: t.text ?? "" };
+    return { speaker: patient ? "patient" : t.role === "system" ? "system" : "assistant", label: patient ? (c.call_type === "family_alert" ? "Her family" : "Patient") : t.role === "system" ? "System" : "CareLine", time: t.at ? fmtTime(t.at) : `#${i + 1}`, text: t.text ?? "" };
   });
   const words: TranscriptLine[] = uniqueQuotes(present).map((s) => ({ speaker: "patient", label: `Patient • ${label(s.code)}`, time: fmtTime(s.at), text: s.patient_words, flagged: last?.level === "red" || last?.level === "amber" }));
   const conf = c.symptoms.length ? Math.round((c.symptoms.reduce((n, s) => n + s.confidence, 0) / c.symptoms.length) * 100) : 0;
@@ -363,7 +498,8 @@ export function mapCallDetail(c: BCallDetail, alertByCall: Map<string, BAlertRow
   return {
     ...row,
     channel: `${row.channel} • ${languageLabel(c.language)}${c.location ? ` • Location: ${c.location}` : ""}`,
-    transcript: [...transcript, ...words],
+    report: mapReport(c.report),
+    transcript: transcript.length ? transcript : words,
     summary: c.summary || (c.status === "completed" ? "No summary recorded." : "The call did not connect."),
     symptoms: [
       ...[...reported].map((code): Labelled => ({ label: label(code), tone: level === "red" ? "critical" : "warning" })),
@@ -378,7 +514,11 @@ export function mapCallDetail(c: BCallDetail, alertByCall: Map<string, BAlertRow
           ? "Review the reported symptoms and call the patient back today."
           : c.status === "completed"
             ? "Continue routine follow-up schedule."
-            : "The scheduler will retry; consider calling the patient directly.",
+            : c.status === "no_answer" && c.direction === "outbound"
+              ? "CareLine tries unanswered calls up to 3 times. Consider calling the patient directly."
+              : c.status === "no_answer" || c.status === "failed"
+                ? "Call them back now. CareLine does not retry this call."
+                : "The call has not finished yet.",
     detailLoaded: true,
   };
 }

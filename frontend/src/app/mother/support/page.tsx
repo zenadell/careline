@@ -1,5 +1,6 @@
 import { Reveal } from "@/components/motion/Motion";
 import { CallbackButton } from "@/components/mother/CallbackButton";
+import { HelpNow } from "@/components/mother/HelpNow";
 import { Content, IconBadge, MobileFrame, MobileHeader, SoftCard } from "@/components/mother/MobileFrame";
 import { getMotherSupport } from "@/lib/api";
 
@@ -23,13 +24,11 @@ export default async function MotherSupportPage() {
             <h2 className="font-headline text-headline-md text-on-critical-container">Go to the hospital immediately if…</h2>
           </div>
           <p className="text-body-lg text-on-critical-container">{s.emergencyText}</p>
-          <a href={tel(s.facilityPhone)} className="min-h-14 rounded-full bg-critical text-on-critical flex items-center justify-center gap-2 font-label text-label-lg hover:opacity-90">
-            <i className="bi bi-telephone-outbound-fill" aria-hidden="true" /> Call the hospital now
-          </a>
+          <HelpNow />
         </Reveal>
 
         <section className="lg:col-span-7 flex flex-col gap-gutter-md">
-          <Reveal delay={0.08}>
+          {s.careLinePhone && <Reveal delay={0.08}>
             <a href={tel(s.careLinePhone)} className="group w-full min-h-16 pl-gutter-md pr-2 py-2 rounded-full bg-primary text-on-primary flex items-center justify-between transition-transform duration-surface-enter hover:-translate-y-0.5">
               <span className="flex items-center gap-3">
                 <span className="relative w-11 h-11">
@@ -47,7 +46,7 @@ export default async function MotherSupportPage() {
                 <i className="bi bi-arrow-right" aria-hidden="true" />
               </span>
             </a>
-          </Reveal>
+          </Reveal>}
           <Reveal delay={0.14}>
             <CallbackButton variant="soft" clinicPhone={s.facilityPhone} />
           </Reveal>

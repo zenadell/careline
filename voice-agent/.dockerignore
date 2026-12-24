@@ -1,0 +1,9 @@
+# Only what the server needs goes up. Never the keys, call logs or patient data.
+*
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!README.md
+!src
+!sounds
+**/__pycache__

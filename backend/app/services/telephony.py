@@ -12,6 +12,8 @@ import uuid
 from typing import Protocol
 
 from ..config import get_settings
+from ..db import TenantContext, transaction
+from . import call_settings, voice_line, webcall
 
 log = logging.getLogger("careline.telephony")
 
@@ -23,12 +25,15 @@ class Telephony(Protocol):
 
 
 class SimulatedTelephony:
-    """No phone. The call waits in 'ringing' until the test console answers it."""
+    """No phone. The call waits in 'ringing' until she, or the family member who is rung, answers it on their own screen."""
 
     name = "simulated"
 
     async def place_call(self, call_id: uuid.UUID, call_type: str) -> None:
         log.info("simulated call %s (%s) is ringing", call_id, call_type)
+        if await _agent_place() == "server":
+            voice_line.open_line(str(call_id), str(call_id))  # from now on her phone waits for the agent to be ready
+            voice_line.in_background(webcall.send_ahead(call_id))
 
 
 class LiveKitTelephony:
@@ -37,13 +42,20 @@ class LiveKitTelephony:
     async def place_call(self, call_id: uuid.UUID, call_type: str) -> None:
         from livekit import api
 
-        s = get_settings()
+        s, metadata, name = get_settings(), {"call_id": str(call_id)}, get_settings().voice_agent_name
+        if await _agent_place() == "server":
+            metadata["line"], name = voice_line.open_line(str(call_id), str(call_id)).name, s.voice_server_agent_name
         async with api.LiveKitAPI(s.livekit_url, s.livekit_api_key, s.livekit_api_secret) as lk:
             await lk.agent_dispatch.create_dispatch(api.CreateAgentDispatchRequest(
-                agent_name=s.voice_agent_name,
+                agent_name=name,
                 room=f"careline-{call_type}-{call_id}",
-                metadata=json.dumps({"call_id": str(call_id)}),
+                metadata=json.dumps(metadata),
             ))
+
+
+async def _agent_place() -> str:
+    async with transaction(TenantContext(scope="system")) as db:
+        return (await call_settings.load(db)).agent_place
 
 
 def get_telephony() -> Telephony:

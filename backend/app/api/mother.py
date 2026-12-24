@@ -1,19 +1,19 @@
-"""Optional mother portal: sign in with a one-time code sent to her phone, then
-see her own pregnancy, appointments and calls. Mothers who never use it still get
-every CareLine service by ordinary phone calls."""
+"""Optional mother portal: sign in with her phone number and the code from her clinic, then
+see her own pregnancy, appointments and calls, and ask for help. Mothers who never use it still
+get every CareLine service by ordinary phone calls."""
 
 from __future__ import annotations
 
-import logging
+import json
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
-from ..crypto import constant_time_equals, hash_token, mask_phone, new_otp, phone_index
-from ..db import TenantContext, apply_context, get_db, transaction
+from ..crypto import mask_phone
+from ..db import TenantContext, apply_context, get_db
 from ..models import (
     Alert,
     Appointment,
@@ -22,73 +22,116 @@ from ..models import (
     EmergencyContact,
     FollowUp,
     Hospital,
-    MotherOtp,
     Notification,
     Patient,
     Pregnancy,
+    Session,
 )
 from ..rules.pregnancy import gestational_weeks
-from ..schemas import CallbackRequestIn, MotherProfileIn, OtpRequestIn, OtpVerifyIn
-from ..security import Principal, client_ip, create_session, limiter, mother
-from ..services import audit
+from ..schemas import CallbackRequestIn, MotherProfileIn, OtpRequestIn, OtpVerifyIn, PhonePositionIn
+from ..security import Principal, clear_session_cookies, client_ip, limiter, mother
+from ..services import audit, call_settings, sign_in, webcall
+from ..services import help as getting_help
 from ..services.appointments import LAGOS, hhmm
 from ..services.clinical import patient_facing_summary
 
 router = APIRouter(prefix="/api/v1/mother", tags=["mother"])
-log = logging.getLogger("careline.mother")
 
 EMERGENCY_GUIDANCE = [
-    "Go to the hospital NOW, or call 112, if you have: bleeding, fits, fainting, severe headache with blurred vision, "
-    "difficulty breathing, severe belly pain, fever, your water breaking, or your baby moving less or not at all.",
-    "You can call the CareLine number at any time. It answers at once.",
+    "Go to the hospital NOW if you have: bleeding, fits, fainting, severe headache with blurred vision, difficulty breathing, "
+    "severe belly pain, fever, your water breaking, or your baby moving less or not at all.",
+    "If you cannot go, tell CareLine. We call your family and your hospital for you.",
     "Keep your clinic card and your clinic's phone number with you.",
 ]
 
 
 @router.post("/otp/request", status_code=202)
 async def request_otp(body: OtpRequestIn, request: Request, db: AsyncSession = Depends(get_db)):
-    """Always answers the same way, so it never reveals whether a number is registered."""
-    idx = phone_index(body.phone)
-    limiter.check(f"otp-ip:{client_ip(request)}", 10, 600)
-    limiter.check(f"otp-phone:{idx}", 3, 600)
-    out = {"message": "If this number is registered with a CareLine facility, a code has been sent."}
-    if (await db.execute(text("SELECT mother_record_count(:i)"), {"i": idx})).scalar_one() == 0:
-        return out
-    await db.execute(update(MotherOtp).where(MotherOtp.phone_index == idx, MotherOtp.consumed_at.is_(None))
-                     .values(consumed_at=datetime.now(timezone.utc)))
-    code = new_otp()
-    db.add(MotherOtp(phone_index=idx, code_hash=hash_token(code),
-                     expires_at=datetime.now(timezone.utc) + timedelta(minutes=get_settings().otp_ttl_minutes)))
-    # SMS delivery is Level 2. Until a provider is configured, dev/test show the code; prod never does.
-    if get_settings().env in ("dev", "test"):
-        log.warning("DEV ONLY: mother OTP for %s***: %s", body.phone[:7], code)
-        out["dev_code"] = code
-    return out
+    return await sign_in.ask(db, request, "mother", body.phone)
 
 
 @router.post("/otp/verify")
 async def verify_otp(body: OtpVerifyIn, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
-    idx = phone_index(body.phone)
-    limiter.check(f"otp-verify-ip:{client_ip(request)}", 20, 600)
-    # Count the attempt atomically in its own transaction, so it sticks even when we reject.
-    async with transaction(TenantContext(scope="auth")) as tx:
-        row = (await tx.execute(text("""
-            UPDATE mother_otps SET attempts = attempts + 1
-            WHERE id = (SELECT id FROM mother_otps WHERE phone_index = :i AND consumed_at IS NULL
-                        AND expires_at > now() ORDER BY created_at DESC LIMIT 1)
-              AND attempts < 5
-            RETURNING id, code_hash"""), {"i": idx})).first()
-    if row is None:
-        raise HTTPException(400, "Code expired or too many attempts. Request a new one.")
-    if not constant_time_equals(row.code_hash, hash_token(body.code)):
-        raise HTTPException(400, "Wrong code")
-    used = await db.execute(update(MotherOtp).where(MotherOtp.id == row.id, MotherOtp.consumed_at.is_(None))
-                            .values(consumed_at=datetime.now(timezone.utc)))
-    if used.rowcount != 1:
-        raise HTTPException(400, "Code already used")
-    await create_session(db, response, request, portal="mother", mother_index=idx, mfa_verified=True)
-    await audit.record(db, "mother.login", actor_type="mother", actor_id="", ip=client_ip(request))
+    await sign_in.check(db, request, response, "mother", body.phone, body.code)
     return {"ok": True}
+
+
+@router.post("/logout")
+async def logout(response: Response, p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+    (await db.get(Session, p.session_id)).revoked_at = datetime.now(timezone.utc)
+    clear_session_cookies(response, portal="mother")
+    return {"ok": True}
+
+
+# --- her call, answered in the app --------------------------------------------------------
+
+@router.get("/call")
+async def ringing_call(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+    """Family alerts ring someone else's phone, so they never show here."""
+    return {"ringing": await webcall.may_ring_now(db, await webcall.ringing(db, "checkin"))}
+
+
+@router.post("/call/answer")
+async def answer_call(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+    return await webcall.answer(db, "checkin")
+
+
+@router.post("/call/decline")
+async def decline_call(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+    """CareLine tries again later."""
+    await webcall.decline(db, "checkin", p.actor_id)
+    return {"ok": True}
+
+
+# --- she needs help now -------------------------------------------------------------------
+
+@router.post("/call/help")
+async def call_for_help(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+    """The emergency line, from her own app: no waiting and no number to dial."""
+    limiter.check(f"help:{p.mother_index}", 12, 600)
+    pt = await _active_record(db)
+    await apply_context(db, TenantContext(hospital_id=pt.hospital_id, scope="service"))
+    call = Call(hospital_id=pt.hospital_id, patient_id=pt.id, direction="inbound", call_type="emergency", status="ringing",
+                provider="simulated", caller_phone=pt.phone, language=pt.language)
+    db.add(call)
+    await db.flush()
+    await audit.record(db, "call.inbound", actor_type="mother", actor_id=p.session_id, hospital_id=pt.hospital_id,
+                       entity_type="call", entity_id=call.id, details={"from": "app"})
+    return webcall.join_pass((await call_settings.load(db)).agent_place, str(call.id),
+                             {"call_id": str(call.id), "call_type": "emergency", "web": True})
+
+
+@router.post("/call/where")
+async def phone_position(body: PhonePositionIn, p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+    """Where her phone is, for the call she is on, so that the nearest hospital can be found. Only if she allowed it."""
+    call = (await db.execute(select(Call).where(
+        Call.status.in_(("ringing", "in_progress")), Call.call_type.in_(("checkin", "emergency")),
+        Call.created_at > datetime.now(timezone.utc) - timedelta(hours=1)).order_by(Call.created_at.desc()).limit(1))).scalar_one_or_none()
+    if call is None:
+        raise HTTPException(409, "You are not on a call")
+    await apply_context(db, TenantContext(hospital_id=call.hospital_id, scope="service"))
+    call.gps = json.dumps(body.model_dump())
+    await db.flush()
+    return {"ok": True}
+
+
+@router.get("/help")
+async def help_on_the_way(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+    """What CareLine is doing for her after a danger sign, until her clinic has closed the case."""
+    pt = next(iter(await _her_records(db)), None)
+    if pt is None:
+        return {"active": False}
+    await apply_context(db, TenantContext(hospital_id=pt.hospital_id, scope="service"))
+    a = (await db.execute(select(Alert).where(
+        Alert.patient_id == pt.id, Alert.severity == "red", Alert.status != "resolved", Alert.source == "call",
+        Alert.created_at > datetime.now(timezone.utc) - timedelta(hours=12)).order_by(Alert.created_at.desc()).limit(1))).scalar_one_or_none()
+    if a is None:
+        return {"active": False}
+    to = await db.get(Hospital, a.go_to_id) if a.go_to_id else await db.get(Hospital, pt.hospital_id)
+    contact = await getting_help.contact_of(db, pt.id)
+    return {"active": True, "since": a.created_at, "can_go": a.can_go, "family": a.family, "nurse_seen": a.status == "acknowledged" or a.family == "hospital",
+            "family_name": contact.name.split()[0] if contact else None, "staff_called": a.take_over_at is not None,
+            "hospital": {"name": to.name, "address": to.address, "phone": to.phone}}
 
 
 CALLBACK_MINUTES = 30
@@ -98,6 +141,13 @@ async def _her_records(db: AsyncSession) -> list[Patient]:
     """RLS returns only records registered to her own phone. Newest active record first."""
     return list((await db.execute(select(Patient).order_by((Patient.status == "active").desc(),
                                                            Patient.created_at.desc(), Patient.id))).scalars())
+
+
+async def _active_record(db: AsyncSession) -> Patient:
+    pt = next((x for x in await _her_records(db) if x.status == "active"), None)
+    if pt is None:
+        raise HTTPException(409, "You are not registered as an active patient. Please call your clinic.")
+    return pt
 
 
 @router.get("/me")
@@ -150,9 +200,7 @@ async def callback_request(request: Request, body: CallbackRequestIn | None = No
                            db: AsyncSession = Depends(get_db)):
     """Raises an amber alert, so the request sits in the same queue staff already watch."""
     limiter.check(f"callback:{p.mother_index}", 5, 3600)
-    pt = next((x for x in await _her_records(db) if x.status == "active"), None)
-    if pt is None:
-        raise HTTPException(409, "You are not registered as an active patient. Please call your clinic.")
+    pt = await _active_record(db)
     # Her row (found through RLS) decides the facility; the request is then written inside it.
     await apply_context(db, TenantContext(hospital_id=pt.hospital_id, scope="service"))
     await db.execute(select(Patient.id).where(Patient.id == pt.id).with_for_update())  # two taps, one request
@@ -172,7 +220,7 @@ async def callback_request(request: Request, body: CallbackRequestIn | None = No
     elif reason:
         alert.request_reason = "\n".join(x for x in (alert.request_reason, reason) if x)[-2000:]
     return {"ok": True, "expected_within_minutes": CALLBACK_MINUTES,
-            "message": "If you have a danger sign, do not wait for this call. Go to the hospital now or call 112."}
+            "message": "If you have a danger sign, do not wait for this call. Press \"I need help now\": CareLine answers at once."}
 
 
 @router.get("/profile")

@@ -63,7 +63,7 @@ export default async function AlertsPage({ searchParams }: PageProps<"/alerts">)
               <div className="flex flex-wrap items-start justify-between gap-gutter-sm">
                 <div className="flex flex-wrap items-center gap-3">
                   <Pill tone={crit ? "critical" : "warning"} className="px-2.5 py-1">
-                    {crit ? "Critical / Urgent" : "Requires Clinical Review"}
+                    {a.takeCharge ? "Take charge now" : crit ? "Critical / Urgent" : "Requires Clinical Review"}
                   </Pill>
                   <h2 className="font-headline text-headline-sm text-on-surface">{a.patientName}</h2>
                   <span className="font-mono text-mono-sm text-text-secondary">{a.patientRef}</span>
@@ -86,6 +86,12 @@ export default async function AlertsPage({ searchParams }: PageProps<"/alerts">)
                   </div>
                 </div>
               </div>
+              {a.takeCharge && (
+                <p className="p-3 rounded-xl bg-critical text-on-critical font-label text-label-lg flex items-center gap-2">
+                  <Icon name="emergency" size={20} /> {a.gettingThere?.label}. Your team must reach her now.
+                </p>
+              )}
+              {crit && !a.takeCharge && a.gettingThere && <p className={`text-body-md font-semibold ${toneText[a.gettingThere.tone]}`}>{a.gettingThere.label}</p>}
               {crit && <p className="text-body-md text-text-secondary">Call summary: {a.callSummary}</p>}
               <footer className="flex flex-wrap items-center justify-end gap-gutter-sm pt-2 border-t border-outline-variant">
                 <Link href={`/alerts/${a.id}`} className={crit ? button.primary : button.secondary}>

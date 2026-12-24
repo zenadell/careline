@@ -3,12 +3,12 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { requestOtp, verifyOtp } from "@/lib/api/actions";
+import { requestOtp, verifyOtp, type PhonePortal } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
 import { AuthButton, AuthField } from "./AuthField";
 
-/** Mother sign-in with a one-time code sent to her phone (POST /mother/otp/request, /verify). */
-export function MotherLogin({ next, reason }: { next: string; reason?: string }) {
+/** Sign-in with a phone number and the code from the clinic, or by SMS if the platform sends them. For mothers and their family. */
+export function MotherLogin({ next, reason, portal = "mother" }: { next: string; reason?: string; portal?: PhonePortal }) {
   const router = useRouter();
   const [phone, setPhone] = useState("");
   const [sent, setSent] = useState<{ message: string; devCode?: string } | null>(null);
@@ -46,7 +46,7 @@ export function MotherLogin({ next, reason }: { next: string; reason?: string })
             onSubmit={(e) => {
               e.preventDefault();
               run(async () => {
-                const res = await requestOtp(phone.trim());
+                const res = await requestOtp(portal, phone.trim());
                 setSent({ message: res.message, devCode: res.dev_code });
               });
             }}
@@ -60,10 +60,10 @@ export function MotherLogin({ next, reason }: { next: string; reason?: string })
               autoComplete="tel"
               required
               autoFocus
-              hint="We'll send a 6-digit code to this number."
+              hint="The number your clinic calls you on."
             />
-            <AuthButton busy={busy} icon="sms">
-              {busy ? "Sending…" : "Send me a code"}
+            <AuthButton busy={busy} icon="arrow_forward">
+              {busy ? "One moment…" : "Continue"}
             </AuthButton>
           </motion.form>
         ) : (
@@ -76,7 +76,7 @@ export function MotherLogin({ next, reason }: { next: string; reason?: string })
             onSubmit={(e) => {
               e.preventDefault();
               run(async () => {
-                await verifyOtp(phone.trim(), code.replace(/\D/g, ""));
+                await verifyOtp(portal, phone.trim(), code.replace(/\D/g, ""));
                 router.replace(next);
                 router.refresh();
               });
@@ -85,7 +85,7 @@ export function MotherLogin({ next, reason }: { next: string; reason?: string })
             <p className="text-body-md text-on-surface">{sent.message}</p>
             {sent.devCode && (
               <p className="p-3 rounded-2xl bg-peach-soft text-on-surface text-body-sm">
-                Test mode — your code is <strong className="font-mono text-mono-md">{sent.devCode}</strong>. Real phones get it by SMS.
+                This is a made-up demo number, so here is its code: <strong className="font-mono text-mono-md">{sent.devCode}</strong>
               </p>
             )}
             <AuthField

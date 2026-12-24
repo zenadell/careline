@@ -1,12 +1,15 @@
 """Everything in frontend/BACKEND_NEEDS.md: appointments, callbacks, profile, settings,
 assignment, reports, paging and alert notes."""
 
+import json
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
 import asyncpg
 import pytest
 
+from app.db import TenantContext, transaction
+from app.services import sign_in
 from tests.conftest import find_patient, new_patient_body
 
 H = "/api/v1/hospital"
@@ -41,7 +44,8 @@ async def facility_admin(client):
 
 async def sign_in_mother(client, phone):
     m = client()
-    code = (await m.post("/api/v1/mother/otp/request", {"phone": phone}, csrf=False)).json()["dev_code"]
+    async with transaction(TenantContext(scope="hospital")) as db:
+        code = await sign_in.give_code(db, phone)  # her clinic gave it to her
     r = await m.post("/api/v1/mother/otp/verify", {"phone": phone, "code": code}, csrf=False)
     assert r.status_code == 200, r.text
     return m
@@ -115,7 +119,7 @@ async def test_callback_request_reaches_staff_once(nurse, other_nurse, client):
     m = await sign_in_mother(client, HAUWA)
     assert (await m.post("/api/v1/mother/callback-request", csrf=False)).status_code == 403
     r = await m.post("/api/v1/mother/callback-request", {"reason": "my leg dey swell"})
-    assert r.status_code == 201 and r.json()["expected_within_minutes"] == 30 and "112" in r.json()["message"]
+    assert r.status_code == 201 and r.json()["expected_within_minutes"] == 30 and "I need help now" in r.json()["message"]
     await m.post("/api/v1/mother/callback-request")  # a second tap does not make a second alert
     rows = [a for a in (await nurse.get(f"{H}/alerts")).json() if a["source"] == "callback_request"]
     assert len(rows) == 1
@@ -182,6 +186,37 @@ async def test_facility_settings(facility_admin, nurse, other_nurse):
         await facility_admin.patch(f"{H}/settings", {"checkin_time": "10:00", "languages": ["pcm", "en", "yo", "ha", "ig"]})
 
 
+async def test_clinic_and_platform_admin_can_both_choose_the_voice(facility_admin, nurse, other_nurse, admin, voice):
+    """The voice belongs to the clinic. The next call uses it, and no other clinic is touched."""
+    first, second = "en-ke-podcaster-1", "en-za-csagent-7"
+
+    async def next_call_uses():
+        pid = await find_patient(nurse, "Amaka")
+        await nurse.post(f"{H}/patients/{pid}/call-now")
+        call = next(c for c in (await nurse.get(f"{H}/calls")).json() if c["patient_id"] == pid)
+        ctx = (await voice.get(f"/api/voice/calls/{call['id']}/context")).json()
+        await voice.post(f"/api/voice/calls/{call['id']}/status", json={"status": "failed", "detail": "test"})
+        return ctx["voice"]
+
+    assert (await nurse.get(f"{H}/settings")).json()["voice"] == first == await next_call_uses()
+    assert (await nurse.patch(f"{H}/settings", {"voice": second})).status_code == 403
+    assert (await facility_admin.patch(f"{H}/settings", {"voice": "someone-else"})).status_code == 422
+    clinic = next(h for h in (await admin.get("/api/v1/admin/hospitals")).json() if h["slug"].startswith("abakpa"))
+    try:
+        assert (await facility_admin.patch(f"{H}/settings", {"voice": second})).json()["voice"] == second
+        assert await next_call_uses() == second
+        assert (await other_nurse.get(f"{H}/settings")).json()["voice"] == first
+        assert (await facility_admin.patch(f"/api/v1/admin/hospitals/{clinic['id']}", {"voice": first})).status_code in (401, 403)
+        assert (await admin.patch(f"/api/v1/admin/hospitals/{clinic['id']}", {"voice": "x"})).status_code == 422
+        assert (await admin.patch(f"/api/v1/admin/hospitals/{uuid.uuid4()}", {"voice": first})).status_code == 404
+        assert (await admin.patch(f"/api/v1/admin/hospitals/{clinic['id']}", {"voice": first})).json()["voice"] == first
+        assert (await nurse.get(f"{H}/settings")).json()["voice"] == first
+        unknown = (await voice.post("/api/voice/calls/inbound", json={"caller_phone": "+2348099997777"})).json()
+        assert unknown["patient"] is None and unknown["voice"] == first  # a stranger hears the default clinic's voice
+    finally:
+        await facility_admin.patch(f"{H}/settings", {"voice": first})
+
+
 async def test_sms_escalation_off_keeps_dashboard_and_family(facility_admin, nurse):
     try:
         await facility_admin.patch(f"{H}/settings", {"sms_escalation": False})
@@ -231,7 +266,7 @@ async def test_paging(nurse, path):
     sep = "&" if "?" in path else "?"
     full = await nurse.get(f"{H}/{path}")
     ids = [r["id"] for r in full.json()]
-    assert int(full.headers["x-total-count"]) == len(ids) >= 1
+    assert min(int(full.headers["x-total-count"]), 200) == len(ids) >= 1  # one page has 200 at most
     paged = []
     for offset in range(0, len(ids), 5):
         paged += [r["id"] for r in (await nurse.get(f"{H}/{path}{sep}limit=5&offset={offset}")).json()]
@@ -290,3 +325,86 @@ async def test_unanswered_call_is_retried_then_given_up(nurse, owner_db):
             await owner_db.execute("UPDATE follow_ups SET scheduled_at = now() WHERE id = $1", fid)
             await nurse.post("/api/v1/dev/scheduler/run")
     assert fu["status"] == "no_answer"
+
+
+# --- internet test calls (dev only) ----------------------------------------------------------------
+
+def _claims(token: str) -> dict:
+    import base64
+    body = token.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+
+
+async def test_answer_over_the_internet(nurse, other_nurse, monkeypatch):
+    from app.config import get_settings
+    pid = await register(nurse, full_name="Internet Mother")
+    await nurse.post(f"{H}/patients/{pid}/call-now")
+    call = next(c for c in (await nurse.get(f"{H}/calls")).json() if c["patient_id"] == pid)
+    url = f"/api/v1/dev/calls/{call['id']}/answer"
+
+    s = get_settings()
+    for k in ("livekit_url", "livekit_api_key", "livekit_api_secret"):
+        monkeypatch.setattr(s, k, "")
+    assert (await nurse.post(url)).status_code == 503
+    monkeypatch.setattr(s, "livekit_url", "wss://example.livekit.cloud")
+    monkeypatch.setattr(s, "livekit_api_key", "key")
+    monkeypatch.setattr(s, "livekit_api_secret", "s" * 40)
+
+    assert (await other_nurse.post(url)).status_code == 404  # another facility cannot join her call
+    r = await nurse.post(url)
+    assert r.status_code == 200 and "s" * 40 not in r.text
+    claims = _claims(r.json()["token"])
+    assert claims["video"]["room"] == f"careline-web-{call['id']}" and claims["exp"] - claims["nbf"] <= 901
+    # Only the call id leaves the backend: no name, phone or health data in the pass.
+    agent = claims["roomConfig"]["agents"][0]
+    assert json.loads(agent["metadata"]) == {"call_id": call["id"], "web": True}
+    assert "Internet Mother" not in json.dumps(claims)
+
+    await nurse.post(f"/api/v1/dev/calls/{call['id']}/simulate", {"outcome": "completed"})
+    assert (await nurse.post(url)).status_code == 409  # finished calls cannot be answered again
+
+
+async def test_only_the_console_may_use_the_microphone(client):
+    c = client()
+    page, api_ = await c.get("/console/"), await c.get("/healthz")
+    assert "microphone=(self)" in page.headers["permissions-policy"]
+    assert "microphone=()" in api_.headers["permissions-policy"]
+    assert "livekit" not in api_.headers["content-security-policy"]
+
+
+async def test_the_clinic_calls_and_the_mother_answers(client, nurse, monkeypatch):
+    from app.config import get_settings
+    for k, v in (("livekit_url", "wss://example.livekit.cloud"), ("livekit_api_key", "key"),
+                 ("livekit_api_secret", "s" * 40)):
+        monkeypatch.setattr(get_settings(), k, v)
+    M, phone = "/api/v1/mother/call", "+2348033330077"
+    pid = await register(nurse, full_name="Ringing Mother", phone=phone)
+    her, someone_else = await sign_in_mother(client, phone), await sign_in_mother(client, HAUWA)
+    assert (await her.get(M)).json() == {"ringing": False}
+    assert (await her.post(f"{M}/answer")).status_code == 409
+
+    placed = await nurse.post(f"{H}/patients/{pid}/call-now")
+    assert placed.status_code == 201
+    assert (await nurse.post(f"{H}/patients/{pid}/call-now")).status_code == 409  # already ringing: no second call
+    assert (await her.get(M)).json() == {"ringing": True}
+    assert (await someone_else.get(M)).json() == {"ringing": False}
+    assert (await someone_else.post(f"{M}/answer")).status_code == 409
+    call = next(c for c in (await nurse.get(f"{H}/calls")).json() if c["patient_id"] == pid)
+    assert placed.json()["call_id"] == call["id"]
+    claims = _claims((await her.post(f"{M}/answer")).json()["token"])
+    assert claims["video"]["room"] == f"careline-web-{call['id']}" and "Ringing Mother" not in json.dumps(claims)
+
+    assert (await her.post(f"{M}/decline")).status_code == 200
+    assert (await her.get(M)).json() == {"ringing": False}
+    assert (await nurse.get(f"{H}/calls/{call['id']}")).json()["status"] == "no_answer"
+
+
+async def test_clinic_and_mother_can_be_signed_in_together(client):
+    c = client()
+    await c.login("nurse.abakpa@demo.careline.ng")
+    code = (await c.post("/api/v1/mother/otp/request", {"phone": HAUWA}, csrf=False)).json()["dev_code"]
+    await c.post("/api/v1/mother/otp/verify", {"phone": HAUWA, "code": code}, csrf=False)
+    assert (await c.get(f"{H}/calls")).status_code == 200 and (await c.get("/api/v1/mother/me")).status_code == 200
+    assert (await c.post("/api/v1/mother/logout")).status_code == 200
+    assert (await c.get("/api/v1/mother/me")).status_code == 401
+    assert (await c.get(f"{H}/calls")).status_code == 200  # her sign-out leaves the clinic signed in

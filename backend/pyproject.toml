@@ -10,6 +10,7 @@ dependencies = [
     "cryptography>=51.0.1",
     "fastapi>=0.115",
     "httpx>=0.29.0",
+    "livekit>=1.2.1",
     "livekit-api>=2.1.0",
     "pydantic-settings>=2.16.4",
     "pydantic[email]>=2.14.4",

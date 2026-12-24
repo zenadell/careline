@@ -7,8 +7,9 @@ import { NextResponse, type NextRequest } from "next/server";
  */
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
-  if (request.cookies.has("careline_session")) return NextResponse.next();
-  const login = pathname.startsWith("/mother") ? "/mother/login" : pathname.startsWith("/admin") ? "/admin/login" : "/login";
+  const phone = /^\/(mother|family)/.exec(pathname)?.[1];
+  if (request.cookies.has(phone ? `careline_${phone}_session` : "careline_session")) return NextResponse.next();
+  const login = phone ? `/${phone}/login` : pathname.startsWith("/admin") ? "/admin/login" : "/login";
   const url = new URL(login, request.url);
   url.searchParams.set("next", pathname + search);
   return NextResponse.redirect(url);
@@ -27,6 +28,7 @@ export const config = {
     "/settings/:path*",
     "/mother",
     "/mother/((?!login).*)",
+    "/family",
     "/admin",
     "/admin/((?!login).*)",
   ],

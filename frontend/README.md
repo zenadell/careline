@@ -4,7 +4,7 @@ Next.js 16 (App Router) + TypeScript + Tailwind CSS v4. Three portals:
 
 - **Hospital portal** (`/overview`, `/patients`, `/alerts`, `/calls`, `/follow-ups`, `/appointments`, `/reports`, `/settings`), with staff sign-in at `/login`
 - **Mother portal** (`/mother/...`), with phone + one-time-code sign-in at `/mother/login`
-- **Platform admin** (`/admin`, `/admin/facilities`, `/admin/users`, `/admin/audit`), with sign-in at `/admin/login`. Admins always use 2-step sign-in: the first time, the page shows a QR code for an authenticator app
+- **Platform admin** (`/admin`, `/admin/facilities`, `/admin/call-settings`, `/admin/users`, `/admin/audit`), with sign-in at `/admin/login`. Admins always use 2-step sign-in: the first time, the page shows a QR code for an authenticator app
 - **Public:** portal chooser `/` and facility sign-up `/register` (creates a pending facility for an admin to approve)
 
 ## Run it
@@ -36,6 +36,7 @@ The hospital and admin dashboards share one shell (`src/components/dashboard/App
 | Pages (server) | `src/lib/api/index.ts` (hospital, mother), `src/lib/api/admin.ts` (admin) → `server-http.ts` | Calls `CARELINE_API_URL/api/v1/...` and forwards the browser's session cookie |
 | Buttons and forms (browser) | `src/lib/api/actions.ts` → `client-http.ts` | Calls `/api/v1/...` on this site; `next.config.ts` proxies it to the backend. Sends `X-CSRF-Token` on POST/PATCH |
 | Turning backend data into screen data | `src/lib/api/map.ts` | Pure functions, used on both sides |
+| CareLine's two voices | `VOICES` in `src/lib/api/map.ts`, samples in `public/voices/<voice id>.mp3` | Chosen per clinic on Team & Settings, or by a platform admin under Call settings or Facilities. The backend accepts only these two |
 | Sign-in guard | `src/proxy.ts` | No session cookie → redirect to `/login`, `/mother/login` or `/admin/login` |
 
 - **401** → sign-in page. **403 "password change required"** → sign-in page, new-password step.

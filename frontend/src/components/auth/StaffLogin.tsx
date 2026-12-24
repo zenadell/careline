@@ -121,7 +121,7 @@ export function StaffLogin({
             <details className="self-end text-right group">
               <summary className="list-none cursor-pointer text-body-sm text-text-secondary hover:text-primary [&::-webkit-details-marker]:hidden">Forgot password?</summary>
               <p className="mt-1 max-w-64 text-body-sm text-text-secondary">
-                Password reset isn&apos;t available in the app yet. {portal === "admin" ? "Contact the CareLine team." : "Ask your facility admin or the CareLine team for help."} If you were locked out after wrong tries, a CareLine admin can unlock you.
+                {portal === "admin" ? "Another CareLine admin can give you a new password." : "Your facility admin can give you a new password in Team & Settings. If you are the facility admin, ask the CareLine team."} It also unlocks you after too many wrong tries.
               </p>
             </details>
           </div>

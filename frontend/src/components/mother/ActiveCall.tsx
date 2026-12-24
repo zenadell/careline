@@ -1,32 +1,61 @@
 "use client";
 
 import Link from "next/link";
-import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { motion } from "motion/react";
+import { useEffect, useRef, useState } from "react";
 import { LogoMark } from "@/components/ui/Logo";
 import { Reveal } from "@/components/motion/Motion";
+import { answerCall, callForHelp } from "@/lib/api/actions";
+import { ShareWhere } from "./ShareWhere";
 import { SleepingBaby } from "./SleepingBaby";
+import { useCareLineCall } from "./useCareLineCall";
 
+const END = "w-14 h-14 rounded-full bg-critical text-on-critical text-xl flex items-center justify-center shadow-md transition-transform duration-surface-enter hover:scale-105";
 const BARS = [0.35, 0.65, 1, 0.7, 0.45, 0.85, 0.55, 0.3, 0.6, 0.9, 0.5];
-const PROMPTS = [
-  "Good morning, Amina. How are you feeling today?",
-  "Have you been able to take your medicine today?",
-  "Have you noticed any headache or blurred vision today?",
-  "Is your baby moving as much as usual?",
-];
 
-export function ActiveCall({ hospital }: { hospital: string }) {
+/** The three calls that can be taken in this app. */
+const KINDS = {
+  checkin: {
+    join: () => answerCall("mother"),
+    label: "Automated healthcare check-in",
+    about: "Speak naturally in your own language. If something is wrong, just say it: CareLine finds you the nearest hospital and calls your family if you cannot go.",
+    ended: "The call has ended. Your clinic can see what you told CareLine.",
+  },
+  help: {
+    join: callForHelp,
+    label: "CareLine emergency line",
+    about: "Say what is happening and where you are. CareLine finds you the nearest hospital, and calls your family if you cannot go.",
+    ended: "The call has ended. If anything gets worse, press \"I need help now\" again.",
+  },
+  family: {
+    join: () => answerCall("family"),
+    label: "CareLine is calling for help",
+    about: "She needs somebody to bring her to a hospital. CareLine tells you where she is and where to take her.",
+    ended: "The call has ended. Her nurses can see what you said.",
+  },
+} as const;
+
+/** `onEnd`: instead of going back to her home page. */
+export function ActiveCall({ hospital, kind = "checkin", onEnd }: { hospital: string; kind?: keyof typeof KINDS; onEnd?: () => void }) {
+  const k = KINDS[kind];
+  const { state, error, lines, muted, toggleMute, hangUp } = useCareLineCall(k.join);
+  const talking = state === "talking";
+  const over = state === "ended" || state === "error";
   const [seconds, setSeconds] = useState(0);
-  const [muted, setMuted] = useState(false);
-  const [speaker, setSpeaker] = useState(true);
-  const [keypad, setKeypad] = useState(false);
+  const captions = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!talking) return;
     const t = setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => clearInterval(t);
-  }, []);
+  }, [talking]);
+  useEffect(() => {
+    captions.current?.scrollTo({ top: captions.current.scrollHeight });
+  }, [lines]);
   const clock = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-  const prompt = PROMPTS[Math.floor(seconds / 8) % PROMPTS.length];
+  const status = { connecting: "Connecting…", talking: "Connected", ended: "Call ended", error: "Not connected" }[state];
+  const message =
+    state === "error" ? error : state === "ended" ? k.ended : "Connecting you to CareLine. This takes a few seconds…";
 
   const control = (label: string, icon: string, on: boolean, toggle: () => void) => (
     <button type="button" aria-pressed={on} onClick={toggle} className="flex flex-col items-center gap-1.5 p-2 rounded-[20px]">
@@ -50,8 +79,8 @@ export function ActiveCall({ hospital }: { hospital: string }) {
             <span className="font-headline text-headline-sm text-primary">CareLine Voice Assistant</span>
           </div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface-card cl-soft-shadow text-on-surface" role="timer" aria-label="Call duration">
-            <span className="w-2 h-2 rounded-full bg-success cl-heartbeat" />
-            <span className="font-mono text-mono-md tabular-nums">{clock} • Connected</span>
+            <span className={`w-2 h-2 rounded-full ${talking ? "bg-success cl-heartbeat" : "bg-outline"}`} />
+            <span className="font-mono text-mono-md tabular-nums">{clock} • {status}</span>
           </div>
         </Reveal>
 
@@ -64,48 +93,63 @@ export function ActiveCall({ hospital }: { hospital: string }) {
                   key={i}
                   className={`w-1.5 rounded-full ${i % 3 === 0 ? "bg-primary" : i % 3 === 1 ? "bg-berry-accent" : "bg-peach"}`}
                   style={{ height: "100%" }}
-                  animate={muted ? { scaleY: 0.15 } : { scaleY: [h * 0.4, h, h * 0.55, h * 0.9, h * 0.4] }}
-                  transition={muted ? { duration: 0.3 } : { duration: 1.4 + (i % 4) * 0.2, repeat: Infinity, ease: "easeInOut" }}
+                  animate={!talking || muted ? { scaleY: 0.15 } : { scaleY: [h * 0.4, h, h * 0.55, h * 0.9, h * 0.4] }}
+                  transition={!talking || muted ? { duration: 0.3 } : { duration: 1.4 + (i % 4) * 0.2, repeat: Infinity, ease: "easeInOut" }}
                 />
               ))}
             </div>
-            <div className="min-h-14 flex items-center" aria-live="polite">
-              <AnimatePresence mode="wait">
-                <motion.p key={prompt} initial={{ opacity: 0, y: 8, filter: "blur(4px)" }} animate={{ opacity: 1, y: 0, filter: "blur(0px)" }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.4 }} className="font-label text-label-lg text-dark-wine">
-                  “{prompt}”
-                </motion.p>
-              </AnimatePresence>
-            </div>
+            {(over || lines.length === 0) && (
+              <p role="status" className="min-h-14 flex items-center font-label text-label-lg text-dark-wine">
+                {talking ? "CareLine is about to speak…" : message}
+              </p>
+            )}
+            {lines.length > 0 && (
+              <div ref={captions} aria-live="polite" className="w-full max-h-64 overflow-y-auto flex flex-col gap-2 text-left">
+                {lines.map((l) => (
+                  <p key={l.id} className={`max-w-[88%] px-3.5 py-2 rounded-[18px] text-body-md ${l.mine ? "self-end bg-primary text-on-primary" : "self-start bg-surface-card text-on-surface"}`}>
+                    <span className="block font-label text-label-sm opacity-80">{l.mine ? "You" : "CareLine"}</span>
+                    {l.text}
+                  </p>
+                ))}
+              </div>
+            )}
           </div>
           <div className="p-gutter-md rounded-[24px] bg-surface-card cl-soft-shadow border border-outline-variant/60 text-left w-full flex gap-3">
             <i className="bi bi-shield-check text-primary text-xl" aria-hidden="true" />
             <div className="flex flex-col gap-1">
-              <div className="font-label text-label-md text-primary">Automated healthcare check-in</div>
-              <p className="text-body-sm text-text-secondary">You are speaking with CareLine&apos;s automated follow-up assistant for {hospital}. Speak naturally in English or Yoruba — your nurse will review your answers.</p>
+              <div className="font-label text-label-md text-primary">{k.label}</div>
+              <p className="text-body-sm text-text-secondary">You are speaking with CareLine&apos;s AI assistant for {hospital}. {k.about}</p>
+              {talking && kind !== "family" && <ShareWhere askNow={kind === "help"} />}
             </div>
           </div>
         </Reveal>
 
         <Reveal delay={0.16} className="w-full flex flex-col items-center gap-6 pb-4 lg:row-start-2 lg:col-start-2 lg:justify-center lg:self-stretch lg:gap-gutter-xl lg:bg-surface-card lg:cl-soft-shadow lg:rounded-[32px] lg:p-gutter-xl lg:border lg:border-outline-variant/60">
-          <div className="grid grid-cols-3 gap-gutter-md w-full max-w-[280px]">
-            {control("Mute", muted ? "mic-mute-fill" : "mic-fill", muted, () => setMuted((v) => !v))}
-            {control("Speaker", "volume-up-fill", speaker, () => setSpeaker((v) => !v))}
-            {control("Keypad", "grid-3x3-gap-fill", keypad, () => setKeypad((v) => !v))}
-          </div>
-          <AnimatePresence>
-            {keypad && (
-              <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="grid grid-cols-3 gap-2 w-full max-w-[240px] overflow-hidden" role="group" aria-label="Keypad">
-                {["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"].map((k) => (
-                  <motion.button whileTap={{ scale: 0.9 }} key={k} type="button" className="min-h-12 rounded-full bg-surface-card cl-soft-shadow border border-outline-variant/60 font-mono text-mono-md hover:bg-rose-soft">
-                    {k}
-                  </motion.button>
-                ))}
-              </motion.div>
-            )}
-          </AnimatePresence>
-          <Link href="/mother" aria-label="End call" className="w-[72px] h-[72px] rounded-full bg-critical text-on-critical text-3xl flex items-center justify-center shadow-md transition-transform duration-surface-enter hover:scale-105">
-            <i className="bi bi-telephone-x-fill" aria-hidden="true" />
-          </Link>
+          {over && onEnd ? (
+            <button type="button" onClick={onEnd} className="min-h-14 px-gutter-xl rounded-full bg-primary text-on-primary font-label text-label-lg">
+              Close
+            </button>
+          ) : over ? (
+            <Link href="/mother" className="min-h-14 px-gutter-xl rounded-full bg-primary text-on-primary font-label text-label-lg inline-flex items-center gap-2">
+              <i className="bi bi-house-heart-fill" aria-hidden="true" /> Back to home
+            </Link>
+          ) : (
+            <div className="flex items-start justify-center gap-gutter-xl">
+              {control(muted ? "Unmute" : "Mute", muted ? "mic-mute-fill" : "mic-fill", muted, () => void toggleMute())}
+              <div className="flex flex-col items-center gap-1.5 p-2">
+                {onEnd ? (
+                  <button type="button" onClick={() => void hangUp()} aria-label="End call" className={END}>
+                    <i className="bi bi-telephone-x-fill" aria-hidden="true" />
+                  </button>
+                ) : (
+                  <Link href="/mother" onClick={() => void hangUp()} aria-label="End call" className={END}>
+                    <i className="bi bi-telephone-x-fill" aria-hidden="true" />
+                  </Link>
+                )}
+                <span className="font-label text-label-sm text-on-surface">End call</span>
+              </div>
+            </div>
+          )}
         </Reveal>
       </main>
     </div>

@@ -74,12 +74,16 @@ export interface Patient {
   programme: string; // e.g. "Antenatal Programme (32 weeks)"
   language: string;
   consent: string;
+  /** When it was seen that this number rings her phone. */
+  phoneChecked?: string;
   consentFlags?: Partial<Record<"data_processing" | "automated_calls" | "sms" | "call_recording", boolean>>;
   facility: string;
   distanceFromFacility?: string;
   emergencyContact: EmergencyContact;
   pregnancy: PregnancyDetails;
   openAlert?: boolean;
+  /** Her last call with CareLine. */
+  report?: CaseReport;
   timeline: TimelineEvent[];
 }
 
@@ -102,7 +106,15 @@ export interface Alert {
   status: Labelled; // Unacknowledged / Acknowledged / Resolved
   state: "open" | "acknowledged" | "resolved";
   detected: string;
-  source: "call" | "callback_request";
+  source: "call" | "callback_request" | "referral";
+  /** Nobody is bringing her: this team must take charge. */
+  takeCharge: boolean;
+  /** One line on how she gets to a hospital. Danger signs only. */
+  gettingThere?: Labelled;
+  /** The facility that sent her here, because this one is nearer to her. */
+  fromFacility?: string;
+  goTo?: { name: string; address: string; phone: string; here: boolean };
+  handover?: { facts: [string, string][]; summary: string; fromPhone: string };
   callId?: string;
   callSummary: string;
   ruleCode: string;
@@ -114,18 +126,58 @@ export interface Alert {
   location?: string;
   patientContact?: { phone: string; address: string };
   emergencyContact?: EmergencyContact;
+  /** What she said about each complaint, for the person who receives her. */
+  said?: { sign: string; words: string; details: string[] }[];
+  /** What she was asked about and does not have. */
+  denied?: string[];
+  /** The next steps for the nurse. */
+  toDo?: string[];
+  notAsked?: string[];
+  why?: string[];
+  /** Every step CareLine really took, with its time. */
+  done?: { time: string; text: string }[];
+  /** What was said on each call to her family. */
+  familyCalls?: { id: string; title: string; summary: string; lines: TranscriptLine[] }[];
+  /** Something is happening right now: the page keeps itself up to date. */
+  live?: boolean;
+  /** No phone line is connected: her family's phone rings on the website. */
+  noPhoneLine?: boolean;
   notifications?: string[];
 }
 
 export interface TranscriptLine {
-  speaker: "assistant" | "patient";
+  /** "system" lines show what the code did at that moment: symptoms recorded, the rules engine's decision. */
+  speaker: "assistant" | "patient" | "system";
   label: string;
   time: string;
   text: string;
   flagged?: boolean;
 }
 
+/** What a nurse has to know after a call, in one look. */
+export interface CaseReport {
+  callId: string;
+  when: string;
+  level: "red" | "amber" | "green" | "undecided" | "none";
+  title: string;
+  summary: string;
+  why: string[];
+  ruleIds: string[];
+  rules: string[];
+  said: { sign: string; words: string; details: string[] }[];
+  denied: string[];
+  notAsked: string[];
+  toDo: string[];
+  done: { time: string; text: string }[];
+  family: { callId: string; title: string; summary: string; words: string[]; phone: string }[];
+  goesTo?: { name: string; address: string; phone: string; here: boolean };
+  location: string;
+  alertId?: string;
+  alertOpen: boolean;
+}
+
 export interface CallRecord {
+  report?: CaseReport;
   id: string;
   patientId: string;
   patientName: string;
@@ -136,6 +188,8 @@ export interface CallRecord {
   outcome: Labelled;
   /** False when she was not reached or the call is still going, so symptoms were not fully checked. */
   completed: boolean;
+  /** Set while the call is ringing or going on: what is happening right now, in plain words. */
+  live?: { title: string; text: string };
   followUpStatus: Labelled;
   channel: string; // e.g. "Outbound PSTN • Yoruba (Translated to English)"
   transcript: TranscriptLine[];
@@ -226,8 +280,11 @@ export interface FacilitySettings {
   checkinTime: string;
   languages: string[]; // codes
   smsEscalation: boolean;
+  voice: string; // id, see VOICES in api/map.ts
   phone: string;
   address: string;
+  latitude: number | null;
+  longitude: number | null;
 }
 
 export interface DashboardStats {

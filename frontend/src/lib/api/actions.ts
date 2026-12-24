@@ -3,7 +3,8 @@
  * Every request goes through the /api proxy with the CSRF header (client-http.ts).
  */
 import type { FollowUp, NewFollowUpInput, NewPatientInput } from "../types";
-import type { BAlertNote, BAlertRow, BAppointment, BCallDetail, BFollowUp, BLoginResult, BRole, BSettings } from "./backend";
+import type { BAlertNote, BAlertRow, BAppointment, BCallDetail, BFollowUp, BHelp, BLanguage, BLastFamilyCall, BLoginResult, BRole, BSettings, BVoice } from "./backend";
+import type { AdminCallSettings } from "./admin";
 import { call } from "./client-http";
 import { mapAppointment, mapFollowUp } from "./map";
 
@@ -21,6 +22,11 @@ export const mfaEnable = (code: string) => call<{ ok: true }>("POST", "/auth/mfa
 export type FacilityAction = "approve" | "suspend" | "reject" | "reinstate";
 export type UserAction = "disable" | "enable" | "unlock";
 export const facilityAction = (id: string, action: FacilityAction) => call<unknown>("POST", `/admin/hospitals/${id}/${action}`);
+export const setFacilityCalls = (id: string, input: { voice?: BVoice; checkin_time?: string; languages?: BLanguage[] }) => call<unknown>("PATCH", `/admin/hospitals/${id}`, input);
+export const saveCallSettings = (input: Partial<Omit<AdminCallSettings, "updated_at">>) => call<AdminCallSettings>("PATCH", "/admin/call-settings", input);
+export const wakeVoiceAgent = () => call<{ seconds: number }>("POST", "/admin/voice-agent/wake");
+/** Gives a new temporary password, shown once. It must be changed at the next sign-in. */
+export const resetUserPassword = (id: string) => call<{ temporary_password: string }>("POST", `/admin/users/${id}/reset-password`);
 export const userAction = (id: string, action: UserAction) => call<unknown>("POST", `/admin/users/${id}/${action}`);
 export const verifyAuditChain = () => call<{ ok: boolean; entries: number; broken_at_id: number | null }>("GET", "/admin/audit/verify");
 
@@ -40,15 +46,40 @@ export interface FacilitySignupInput {
 }
 export const registerFacility = (input: FacilitySignupInput) => call<unknown>("POST", "/hospitals/register", input);
 
-/* ---------- Mother sign-in (one-time code) ---------- */
+/* ---------- Signing in with a phone number: the mother, and the person CareLine rings for her ---------- */
 
-export const requestOtp = (phone: string) => call<{ message: string; dev_code?: string }>("POST", "/mother/otp/request", { phone });
-export const verifyOtp = (phone: string, code: string) => call<{ ok: true }>("POST", "/mother/otp/verify", { phone, code });
+export type PhonePortal = "mother" | "family";
+export const requestOtp = (portal: PhonePortal, phone: string) => call<{ message: string; by_sms: boolean; dev_code?: string }>("POST", `/${portal}/otp/request`, { phone });
+export const verifyOtp = (portal: PhonePortal, phone: string, code: string) => call<{ ok: true }>("POST", `/${portal}/otp/verify`, { phone, code });
+export const phoneLogout = (portal: PhonePortal) => call<{ ok: true }>("POST", `/${portal}/logout`);
+
+/* ---------- Their calls, answered in this browser while there is no phone line ---------- */
+
+export interface CallPass {
+  url: string;
+  token: string;
+}
+export const ringingCall = (portal: PhonePortal) => call<{ ringing: boolean; about?: string | null; last?: BLastFamilyCall | null }>("GET", `/${portal}/call`);
+export const answerCall = (portal: PhonePortal) => call<CallPass>("POST", `/${portal}/call/answer`);
+export const declineCall = (portal: PhonePortal) => call<{ ok: true }>("POST", `/${portal}/call/decline`);
+
+/* ---------- She needs help now ---------- */
+
+/** The emergency line, from her own app. */
+export const callForHelp = () => call<CallPass>("POST", "/mother/call/help");
+/** Where her phone is, for the call she is on: CareLine finds the nearest hospital with it. */
+export const sharePosition = (lat: number, lng: number, accuracy: number) => call<{ ok: true }>("POST", "/mother/call/where", { lat, lng, accuracy });
+export const helpStatus = () => call<BHelp>("GET", "/mother/help");
 
 /* ---------- Patients ---------- */
 
 export const registerPatient = (input: NewPatientInput) =>
   call<{ id: string; edd: string; gestational_weeks: number; follow_ups_scheduled: number }>("POST", "/hospital/patients", input);
+/** The nurse has rung the number and her phone rang. */
+export const markPhoneChecked = (patientId: string) => call<{ phone_checked_at: string }>("POST", `/hospital/patients/${patientId}/phone-checked`);
+/** A code for her, or for her emergency contact, to sign in on their own phone. Shown once. */
+export const giveSignInCode = (patientId: string, who: "patient" | "contact") =>
+  call<{ name: string; phone: string; code: string; page: string }>("POST", `/hospital/patients/${patientId}/sign-in-code`, { who });
 /** Give a patient a usual worker; null takes her off everyone's list. */
 export const assignPatientWorker = (patientId: string, userId: string | null) => call<unknown>("PATCH", `/hospital/patients/${patientId}`, { assigned_to: userId });
 
@@ -65,7 +96,7 @@ export async function scheduleFollowUp(input: NewFollowUpInput): Promise<FollowU
 }
 
 export const cancelFollowUp = (id: string) => call<{ ok: true }>("POST", `/hospital/follow-ups/${id}/cancel`);
-export const callNow = (patientId: string) => call<BFollowUp>("POST", `/hospital/patients/${patientId}/call-now`);
+export const callNow = (patientId: string) => call<BFollowUp & { call_id: string | null }>("POST", `/hospital/patients/${patientId}/call-now`);
 
 /* ---------- Alerts ---------- */
 
@@ -82,6 +113,7 @@ export const getCallDetail = (id: string) => call<BCallDetail>("GET", `/hospital
 
 export const inviteStaff = (input: { full_name: string; email: string; role: BRole }) =>
   call<{ user_id: string; temporary_password: string | null; note: string }>("POST", "/hospital/staff", input);
+export const resetStaffPassword = (userId: string) => call<{ temporary_password: string; note: string }>("POST", `/hospital/staff/${userId}/reset-password`);
 export const updateStaff = (userId: string, input: { role?: BRole; is_active?: boolean }) => call<{ ok: true }>("PATCH", `/hospital/staff/${userId}`, input);
 
 /* ---------- Appointments ---------- */
@@ -94,7 +126,7 @@ export const markAppointment = async (id: string, status: "attended" | "missed")
 
 /* ---------- Facility settings ---------- */
 
-export const saveFacilitySettings = (input: Partial<Pick<BSettings, "checkin_time" | "languages" | "sms_escalation" | "phone" | "address">>) =>
+export const saveFacilitySettings = (input: Partial<Pick<BSettings, "checkin_time" | "languages" | "sms_escalation" | "voice" | "phone" | "address" | "latitude" | "longitude">>) =>
   call<BSettings>("PATCH", "/hospital/settings", input);
 
 /* ---------- Mother ---------- */

@@ -335,7 +335,7 @@ export async function listStaff(): Promise<{ staff: StaffMember[]; roles: { code
   return {
     staff: rows.map(mapStaff),
     roles: ROLES,
-    settings: { facilityName: s.name, checkinTime: s.checkin_time, languages: s.languages, smsEscalation: s.sms_escalation, phone: s.phone, address: s.address },
+    settings: { facilityName: s.name, checkinTime: s.checkin_time, languages: s.languages, smsEscalation: s.sms_escalation, voice: s.voice, phone: s.phone, address: s.address, latitude: s.latitude, longitude: s.longitude },
   };
 }
 
@@ -349,6 +349,7 @@ export async function listAssignableStaff(): Promise<{ id: string; name: string 
 const rawMother = cache(() => backendGet<BMotherMe>("/mother/me", { portal: "mother" }));
 
 async function motherRecord() {
+  await connection(); // her week and countdown depend on today's date
   const me = await rawMother();
   return { rec: me.records[0] ?? null, guidance: me.emergency_guidance, careLinePhone: me.careline_phone };
 }
@@ -440,10 +441,15 @@ export async function getMotherSupport(): Promise<MotherSupport> {
   const { rec, guidance, careLinePhone } = await motherRecord();
   return {
     // Until a CareLine number is set up, this button rings the clinic.
-    careLinePhone: careLinePhone ?? rec?.facility.phone ?? "112",
+    careLinePhone: careLinePhone ?? rec?.facility.phone ?? "",
     facilityName: rec?.facility.name ?? "Your clinic",
     facilityAddress: rec?.facility.address ?? "",
-    facilityPhone: rec?.facility.phone ?? "112",
+    facilityPhone: rec?.facility.phone ?? "",
     emergencyText: guidance.join(" "),
   };
 }
+
+/* ---------- The person CareLine rings for her ---------- */
+
+export const getFamily = () =>
+  backendGet<{ name: string; for: { first_name: string; relationship: string; clinic: string }[] }>("/family/me", { portal: "family" });

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { FacilityActions } from "@/components/admin/FacilityActions";
+import { FacilityVoice } from "@/components/admin/FacilityVoice";
 import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pill } from "@/components/ui/Pill";
@@ -53,8 +54,8 @@ async function Facilities({ searchParams }: { searchParams: PageProps<"/admin/fa
           <table className="w-full text-left border-collapse min-w-[860px]">
             <thead>
               <tr className="border-b border-outline-variant/70">
-                {["Facility", "Location", "Contact", "Patients", "Open alerts", "Calls", "Status", ""].map((h) => (
-                  <th key={h} scope="col" className="px-5 py-3 font-label text-label-sm uppercase tracking-wide text-text-secondary">
+                {["Facility", "Location", "Contact", "Patients", "Open alerts", "Calls", "Status", "Voice and access"].map((h) => (
+                  <th key={h} scope="col" className="px-2.5 first:pl-5 last:pr-5 py-3 font-label text-label-sm uppercase tracking-wide text-text-secondary">
                     {h}
                   </th>
                 ))}
@@ -63,9 +64,9 @@ async function Facilities({ searchParams }: { searchParams: PageProps<"/admin/fa
             <tbody className="divide-y divide-outline-variant/60">
               {rows.map((f) => (
                 <tr key={f.id} className="hover:bg-canvas-raised transition-colors">
-                  <td className="px-5 py-3.5">
+                  <td className="px-2.5 first:pl-5 last:pr-5 py-3.5">
                     <span className="flex items-center gap-3">
-                      <span className="cl-icon-tile !w-10 !h-10 !rounded-xl text-primary bg-soft-blush/60">
+                      <span className="cl-icon-tile !hidden 2xl:!flex shrink-0 !w-10 !h-10 !rounded-xl text-primary bg-soft-blush/60">
                         <Icon name="local_hospital" size={20} />
                       </span>
                       <span>
@@ -76,24 +77,27 @@ async function Facilities({ searchParams }: { searchParams: PageProps<"/admin/fa
                       </span>
                     </span>
                   </td>
-                  <td className="px-5 py-3.5 text-body-sm text-on-surface">
+                  <td className="px-2.5 first:pl-5 last:pr-5 py-3.5 text-body-sm text-on-surface">
                     {[f.lga, f.state].filter(Boolean).join(", ")}
-                    <span className="block text-text-secondary truncate max-w-[14rem]">{f.address}</span>
+                    <span className="block text-text-secondary truncate max-w-[9rem] 2xl:max-w-[14rem]">{f.address}</span>
                   </td>
-                  <td className="px-5 py-3.5 text-body-sm">
+                  <td className="px-2.5 first:pl-5 last:pr-5 py-3.5 text-body-sm">
                     <span className="block text-on-surface">{f.phone}</span>
                     <span className="block text-text-secondary">{f.email}</span>
                   </td>
-                  <td className="px-5 py-3.5 font-mono text-mono-sm tabular-nums">{f.patients}</td>
-                  <td className="px-5 py-3.5 font-mono text-mono-sm tabular-nums">
+                  <td className="px-2.5 first:pl-5 last:pr-5 py-3.5 font-mono text-mono-sm tabular-nums">{f.patients}</td>
+                  <td className="px-2.5 first:pl-5 last:pr-5 py-3.5 font-mono text-mono-sm tabular-nums">
                     <span className={f.open_alerts ? "text-critical font-semibold" : ""}>{f.open_alerts}</span>
                   </td>
-                  <td className="px-5 py-3.5 font-mono text-mono-sm tabular-nums">{f.calls}</td>
-                  <td className="px-5 py-3.5">
+                  <td className="px-2.5 first:pl-5 last:pr-5 py-3.5 font-mono text-mono-sm tabular-nums">{f.calls}</td>
+                  <td className="px-2.5 first:pl-5 last:pr-5 py-3.5">
                     <Pill tone={TONE[f.status]}>{f.status.charAt(0).toUpperCase() + f.status.slice(1)}</Pill>
                   </td>
-                  <td className="px-5 py-3.5">
-                    <FacilityActions id={f.id} name={f.name} status={f.status} />
+                  <td className="px-2.5 first:pl-5 last:pr-5 py-3.5">
+                    <div className="flex flex-col items-start gap-1.5">
+                      {f.status !== "rejected" && <FacilityVoice key={f.voice} id={f.id} name={f.name} voice={f.voice} />}
+                      <FacilityActions id={f.id} name={f.name} status={f.status} />
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -115,7 +119,7 @@ async function Facilities({ searchParams }: { searchParams: PageProps<"/admin/fa
 export default function FacilitiesPage({ searchParams }: PageProps<"/admin/facilities">) {
   return (
     <>
-      <PageHeader title="Facilities" description="Approve new sign-ups, suspend or reinstate facilities" />
+      <PageHeader title="Facilities" description="Approve new sign-ups, choose each facility's calling voice, suspend or reinstate facilities" />
       <Suspense fallback={<div className="h-96 cl-card animate-pulse" />}>
         <Facilities searchParams={searchParams} />
       </Suspense>

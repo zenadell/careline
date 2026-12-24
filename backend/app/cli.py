@@ -44,14 +44,52 @@ async def create_admin(email: str, name: str) -> None:
           "Sign in to the admin portal: you will be asked to set up MFA and change the password.")
 
 
+# Fictional facilities, so that there is a nearest one wherever a demo patient says she is.
+PLACES = {"abakpa-phc": (6.483, 7.527), "bodija-hc": (7.421, 3.906), "tudun-wada-maternity": (10.507, 7.429)}
+MORE_CLINICS = [
+    ("nsukka-demo-hospital", "Nsukka Demo Hospital", "Enugu Road, Nsukka", "Enugu", "Nsukka", (6.857, 7.396), "Uche Ani (Nurse)"),
+    ("ikeja-demo-hospital", "Ikeja Demo Hospital", "Allen Avenue, Ikeja", "Lagos", "Ikeja", (6.601, 3.351), None),
+    ("lekki-demo-clinic", "Lekki Demo Clinic", "Admiralty Way, Lekki", "Lagos", "Eti-Osa", (6.447, 3.472), None),
+    ("wuse-demo-hospital", "Wuse Demo Hospital", "Wuse Zone 3, Abuja", "FCT", "Abuja Municipal", (9.076, 7.470), None),
+    ("owerri-demo-hospital", "Owerri Demo Hospital", "Wetheral Road, Owerri", "Imo", "Owerri Municipal", (5.485, 7.035), None),
+    ("port-harcourt-demo-hospital", "Port Harcourt Demo Hospital", "Aba Road, Port Harcourt", "Rivers", "Port Harcourt",
+     (4.816, 7.050), None),
+    ("awka-demo-hospital", "Awka Demo Hospital", "Zik Avenue, Awka", "Anambra", "Awka South", (6.210, 7.070), None),
+]
+
+
+async def seed_more_clinics() -> None:
+    async with transaction(TenantContext(scope="platform")) as db:
+        have = {h.slug: h for h in (await db.execute(select(Hospital))).scalars()}
+        for slug, spot in PLACES.items():
+            if slug in have and have[slug].latitude is None:
+                have[slug].latitude, have[slug].longitude = spot
+        for i, (slug, name, address, state, lga, spot, nurse) in enumerate(MORE_CLINICS):
+            if slug in have:
+                continue
+            h = Hospital(name=name, slug=slug, status="approved", facility_type="general_hospital", address=address, state=state,
+                         lga=lga, phone=f"+23480000001{i:02}", email=f"{slug}@example.org", latitude=spot[0], longitude=spot[1],
+                         approved_at=datetime.now(timezone.utc))
+            db.add(h)
+            await db.flush()
+            if nurse:
+                u = User(email=f"nurse.{lga.lower()}@demo.careline.ng", full_name=nurse, password_hash=hash_password(DEMO_PASSWORD))
+                db.add(u)
+                await db.flush()
+                db.add(Membership(user_id=u.id, hospital_id=h.id, role="nurse"))
+
+
 async def seed_demo() -> None:
     if get_settings().is_prod:
         raise SystemExit("seed-demo is for development only")
     today = date.today()
     async with transaction(TenantContext(scope="platform")) as db:
-        if (await db.execute(select(Hospital).where(Hospital.slug == "abakpa-phc"))).first():
-            print("Demo data already present.")
-            return
+        there = (await db.execute(select(Hospital).where(Hospital.slug == "abakpa-phc"))).first()
+    if there:
+        await seed_more_clinics()
+        print("Demo data already present.")
+        return
+    async with transaction(TenantContext(scope="platform")) as db:
         h1 = Hospital(name="Abakpa Primary Health Centre", slug="abakpa-phc", status="approved",
                       address="Abakpa Nike Road, Enugu", state="Enugu", lga="Enugu East", phone="+2348000000090",
                       email="abakpa-phc@example.org", approved_at=datetime.now(timezone.utc))
@@ -107,14 +145,17 @@ async def seed_demo() -> None:
             for ct in ("data_processing", "automated_calls", "sms"):
                 db.add(Consent(hospital_id=hid, patient_id=pt.id, consent_type=ct, granted=True, method="written"))
             db.add(EmergencyContact(hospital_id=hid, patient_id=pt.id, name=cname, relationship=rel, phone=cphone,
-                                    language=lang))
+                                    phone_index=phone_index(cphone), language=lang))
             db.add(FollowUp(hospital_id=hid, patient_id=pt.id, call_type="checkin",
                             scheduled_at=datetime.now(timezone.utc) + timedelta(days=2), reason="Routine check-in"))
+    await seed_more_clinics()
     print("Demo data created (fictional). All demo accounts use the password:", DEMO_PASSWORD)
     print("  Admin portal:    admin@demo.careline.ng (MFA setup on first sign-in)")
     print("  Hospital portal: nurse.abakpa@demo.careline.ng, admin.abakpa@demo.careline.ng (Abakpa PHC)")
     print("                   nurse.bodija@demo.careline.ng (Bodija HC, a different tenant)")
-    print("  Mother portal:   +2348000000001 (Amaka); the code is shown in dev mode")
+    print("                   nurse.nsukka@demo.careline.ng (Nsukka Demo Hospital, receives patients who are near it)")
+    print("  Mother portal:   +2348000000001 (Amaka); her code is shown on the screen, because the number is made up")
+    print("  Family screen:   /family with +2348000000002 (Chinedu, her husband)")
 
 
 def main() -> None:

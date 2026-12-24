@@ -37,14 +37,14 @@ function toast(msg, err = false) {
 }
 
 // ---------- API ------------------------------------------------------------------
-function csrf() {
-  const m = document.cookie.match(/(?:^|; )careline_csrf=([^;]+)/);
+function csrf(path) {
+  const m = document.cookie.match(path.startsWith("/api/v1/mother/") ? /(?:^|; )careline_mother_csrf=([^;]+)/ : /(?:^|; )careline_csrf=([^;]+)/);
   return m ? decodeURIComponent(m[1]) : "";
 }
 async function api(path, opts = {}) {
   const method = opts.method || (opts.body ? "POST" : "GET");
   const headers = { "Content-Type": "application/json" };
-  if (method !== "GET") headers["X-CSRF-Token"] = csrf();
+  if (method !== "GET") headers["X-CSRF-Token"] = csrf(path);
   const r = await fetch(path, { method, headers, credentials: "same-origin",
     body: opts.body ? JSON.stringify(opts.body) : undefined });
   let data = null;
@@ -97,6 +97,7 @@ function setNav(items) {
     h("button", { class: key === current ? "on" : "", onclick: () => go(key) }, label)));
 }
 async function go(view, arg) {
+  if (hangUp) hangUp();  // leaving the page ends an internet test call
   current = view;
   main.replaceChildren(h("p", { class: "muted" }, "Loading..."));
   renderChrome();
@@ -119,7 +120,7 @@ function renderChrome() {
   who.replaceChildren(h("span", {}, name), h("button", { onclick: guard(logout) }, "Sign out"));
 }
 async function logout() {
-  await post("/api/v1/auth/logout");
+  await post(me && me.portal === "mother" ? "/api/v1/mother/logout" : "/api/v1/auth/logout");
   me = null;
   boot();
 }
@@ -222,7 +223,8 @@ function motherLogin() {
     const out = await post("/api/v1/mother/otp/request", { phone });
     const step2 = h("form", { onsubmit: guard(async (e2) => {
       await post("/api/v1/mother/otp/verify", { phone, code: formData(e2.target).code });
-      await boot();
+      me = { portal: "mother" };  // her sign-in is separate from the staff one
+      go("motherHome");
     }) }, h("p", {}, out.message),
     out.dev_code ? h("div", { class: "warn" }, "Development mode: the code is ", h("b", {}, out.dev_code), " (in production it is only sent by SMS).") : null,
     field("6-digit code", "code", { inputmode: "numeric", pattern: "\\d{6}", required: true }), h("button", { class: "btn" }, "Sign in"));
@@ -375,16 +377,98 @@ VIEWS.followups = async () => {
 VIEWS.calls = async () => {
   const rows = await api("/api/v1/hospital/calls");
   main.replaceChildren(h("h1", {}, "Call centre"),
-    h("p", { class: "muted" }, "Telephony is simulated in development: a ringing call waits here until you answer it as the patient."),
+    h("p", { class: "muted" }, "Telephony is simulated in development: a ringing call waits here. Answer and talk to the AI with your microphone, or fill in a form."),
+    ref.permissions.includes("followups:write") ? h("form", { class: "actions", onsubmit: guard(async (e) => {
+      const phone = formData(e.target).phone;
+      await talk("Emergency line", () => post("/api/v1/dev/calls/emergency", { caller_phone: phone }));
+    }) }, h("input", { name: "phone", required: true, value: "+2348099999999", "aria-label": "Calling from" }), h("button", { class: "btn small" }, "Call the emergency line")) : null,
     table(["Created", "Patient", "Type", "Direction", "Status", ""], rows.map((c) => [fmt(c.created_at), c.patient_name || "Unregistered caller",
       c.call_type, c.direction, c.status,
       h("div", { class: "actions" },
-        c.status === "ringing" && c.provider === "simulated" ? h("button", { class: "btn small", onclick: () => go("answer", c) }, "Answer as patient") : null,
+        c.status === "ringing" && c.provider === "simulated" ? [h("button", { class: "btn small", onclick: guard(() => talk(`${c.call_type} call: ${c.patient_name}`, () => post(`/api/v1/dev/calls/${c.id}/answer`))) }, "Answer and talk"),
+          h("button", { class: "btn small ghost", onclick: () => go("answer", c) }, "Answer with a form")] : null,
         h("button", { class: "btn small ghost", onclick: () => go("call", c.id) }, "Details"))])),
     h("p", { class: "muted" }, "This page refreshes every 4 seconds."));
   clearTimeout(VIEWS.callsTimer);
   VIEWS.callsTimer = setTimeout(() => { if (current === "calls") VIEWS.calls().catch(() => {}); }, 4000);
 };
+
+// ---------- internet test call: the browser stands in for the phone -------------------------
+let hangUp = null;
+
+/** On a weak network pieces of her voice come too late. Each time, a little more sound is kept in hand from then on. The same
+ *  as frontend/src/components/mother/steadySound.ts. */
+function steadySound() {
+  const tracks = [];
+  let delay = 0.2, before = 0; // seconds; made-up samples
+  const apply = (t) => {
+    if (t.receiver && "jitterBufferTarget" in t.receiver) t.receiver.jitterBufferTarget = delay * 1000;
+    else t.setPlayoutDelay(delay);
+  };
+  const timer = setInterval(async () => {
+    const stats = await Promise.all(tracks.map((t) => t.getReceiverStats().catch(() => undefined)));
+    const madeUp = stats.reduce((n, s) => n + ((s && s.concealedSamples) || 0) - ((s && s.silentConcealedSamples) || 0), 0);
+    if (madeUp - before > 2000 && delay < 1.5) { delay = Math.min(1.5, delay + 0.3); tracks.forEach(apply); }
+    before = madeUp;
+  }, 1000);
+  return { add: (t) => { tracks.push(t); apply(t); }, stop: () => clearInterval(timer) };
+}
+
+async function talk(title, getPass) {
+  if (hangUp) await hangUp();
+  // Ask for the microphone first: without it, the call must not be answered.
+  try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach((t) => t.stop()); }
+  catch { throw new Error("Allow the microphone for this page, then try again."); }
+  const pass = await getPass();
+  const { Room, RoomEvent, Track } = window.LivekitClient;
+  const room = new Room();
+  const status = h("p", { class: "muted", role: "status" }, "Connecting…");
+  const lines = h("div", { class: "card", "aria-live": "polite" });
+  const audio = h("div");
+  const mute = h("button", { class: "btn small ghost", onclick: guard(async () => {
+    const on = room.localParticipant.isMicrophoneEnabled;
+    await room.localParticipant.setMicrophoneEnabled(!on);
+    mute.textContent = on ? "Unmute" : "Mute";
+  }) }, "Mute");
+  let ended = false;
+  const finish = (text) => {
+    if (ended) return;
+    ended = true; hangUp = null; clearTimeout(noAgent);
+    status.textContent = text;
+    mute.remove(); end.textContent = "Back to calls"; end.onclick = () => go("calls");
+  };
+  hangUp = async () => { finish("You hung up. The result is on the Calls page."); await room.disconnect(); };
+  const end = h("button", { class: "btn small" }, "Hang up");
+  end.onclick = () => hangUp && hangUp();
+  const noAgent = setTimeout(() => {
+    status.textContent = "The AI agent has not joined. Check in the admin portal, under Call settings, where it should run.";
+  }, 35000);  // on LiveKit's server it may have to wake up first
+  room.on(RoomEvent.ParticipantConnected, () => { clearTimeout(noAgent); if (!ended) status.textContent = "Connected. Speak as the patient; headphones help."; });
+  const steady = steadySound();
+  room.on(RoomEvent.TrackSubscribed, (track) => {
+    if (track.kind === Track.Kind.Audio) { steady.add(track); audio.append(track.attach()); }
+  });
+  room.on(RoomEvent.Disconnected, steady.stop);
+  room.on(RoomEvent.Disconnected, () => finish("The call has ended. The result is on the Calls page."));
+  // Live captions. Each speech segment is one line that grows as the words arrive.
+  room.registerTextStreamHandler("lk.transcription", async (reader, from) => {
+    const id = `${from.identity}|${(reader.info.attributes || {})["lk.segment_id"] || reader.info.id}`;
+    let line = [...lines.children].find((el) => el.dataset.id === id);
+    if (!line) {
+      line = h("p", {}, h("b", {}, from.identity === room.localParticipant.identity ? "You: " : "CareLine: "), h("span"));
+      line.dataset.id = id; lines.append(line);
+    }
+    let text = "";
+    for await (const chunk of reader) { text += chunk; line.lastChild.textContent = text; }
+  });
+  current = "talk";
+  main.replaceChildren(h("h1", {}, title), status, h("div", { class: "actions" }, mute, end), h("br"), lines, audio);
+  try {
+    await room.connect(pass.url, pass.token);
+    if (room.remoteParticipants.size === 0) status.textContent = "Ringing… the AI is joining.";
+    await room.localParticipant.setMicrophoneEnabled(true);
+  } catch (err) { finish("Could not connect the call."); throw err; }
+}
 
 VIEWS.answer = async (c) => {
   const codes = Object.entries(ref.symptom_codes);

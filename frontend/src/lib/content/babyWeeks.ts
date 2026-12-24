@@ -32,6 +32,9 @@ const rows: [number, string, string, string, string, string, string][] = [
   [40, "watermelon", "51 cm", "3.4 kg", "Your baby is fully grown and ready!", "Your due date has arrived — baby will come when ready.", "Go to hospital when contractions are regular or your waters break."],
 ];
 
+/** "a mango", "an aubergine" */
+export const aFruit = (fruit: string) => `${/^[aeiou]/.test(fruit) ? "an" : "a"} ${fruit}`;
+
 export const babyWeeks: BabyWeek[] = rows.map(([week, fruit, length, weight, baby, mom, tip]) => ({ week, fruit, length, weight, baby, mom, tip }));
 
 /** The entry for a week, or the closest earlier one. */

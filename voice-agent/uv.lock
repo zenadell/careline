@@ -310,6 +310,8 @@ source = { editable = "." }
 dependencies = [
     { name = "httpx" },
     { name = "livekit-agents", extra = ["google", "silero"] },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "python-dotenv" },
 ]
 
@@ -323,6 +325,7 @@ dev = [
 requires-dist = [
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "livekit-agents", extras = ["google", "silero"], specifier = ">=1.9.6" },
+    { name = "numpy", specifier = ">=2.4" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
 ]
 

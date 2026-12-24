@@ -7,6 +7,7 @@ derived from the session token."""
 
 from __future__ import annotations
 
+import secrets
 import time
 import uuid
 from collections import defaultdict, deque
@@ -14,16 +15,19 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException, Request, Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_settings
-from .crypto import constant_time_equals, hash_token, new_token
+from .crypto import constant_time_equals, hash_password, hash_token, new_token
 from .db import TenantContext, apply_context, get_db
 from .models import Hospital, Membership, Session, User
 
 SESSION_COOKIE = "careline_session"
 CSRF_COOKIE = "careline_csrf"
+# The mother portal and the family's screen have their own cookies, so signing in there never signs the clinic out of the
+# same browser.
+BY_PHONE = ("mother", "family")  # they sign in with a phone number (services/sign_in.py)
 CSRF_HEADER = "x-csrf-token"
 UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -51,7 +55,7 @@ def client_ip(request: Request) -> str:
 @dataclass
 class Principal:
     session_id: uuid.UUID
-    portal: str  # hospital | admin | mother
+    portal: str  # hospital | admin | mother | family
     user_id: uuid.UUID | None = None
     email: str = ""
     full_name: str = ""
@@ -63,13 +67,21 @@ class Principal:
 
     @property
     def actor_id(self) -> str:
-        return str(self.user_id) if self.user_id else f"mother:{self.session_id}"
+        return str(self.user_id) if self.user_id else f"{self.portal}:{self.session_id}"
 
     def can(self, permission: str) -> bool:
         return permission in ROLE_PERMISSIONS.get(self.role, set())
 
 
 # --- sessions ---------------------------------------------------------------------
+
+def _cookies(portal: str) -> tuple[str, str]:
+    return (f"careline_{portal}_session", f"careline_{portal}_csrf") if portal in BY_PHONE else (SESSION_COOKIE, CSRF_COOKIE)
+
+
+def _portal_of(path: str) -> str:
+    return next((p for p in BY_PHONE if path.startswith(f"/api/v1/{p}/")), "hospital")
+
 
 def csrf_for(token: str) -> str:
     return hash_token("csrf:" + token)[:43]
@@ -82,7 +94,7 @@ async def create_session(
 ) -> Session:
     s = get_settings()
     token = new_token()
-    hours = s.mother_session_hours if portal == "mother" else s.session_absolute_hours
+    hours = s.mother_session_hours if portal in BY_PHONE else s.session_absolute_hours
     sess = Session(
         token_hash=hash_token(token), portal=portal, user_id=user_id, hospital_id=hospital_id,
         mother_phone_index=mother_index, mfa_verified=mfa_verified, expires_at=now() + timedelta(hours=hours),
@@ -91,28 +103,29 @@ async def create_session(
     db.add(sess)
     await db.flush()
     max_age = hours * 3600
-    response.set_cookie(SESSION_COOKIE, token, max_age=max_age, httponly=True, secure=s.cookie_secure,
+    session_cookie, csrf_cookie = _cookies(portal)
+    response.set_cookie(session_cookie, token, max_age=max_age, httponly=True, secure=s.cookie_secure,
                         samesite="strict", path="/")
     # Readable by the page's own JavaScript (to echo in the header), useless to other sites.
-    response.set_cookie(CSRF_COOKIE, csrf_for(token), max_age=max_age, httponly=False, secure=s.cookie_secure,
+    response.set_cookie(csrf_cookie, csrf_for(token), max_age=max_age, httponly=False, secure=s.cookie_secure,
                         samesite="strict", path="/")
     return sess
 
 
-def clear_session_cookies(response: Response) -> None:
-    for c in (SESSION_COOKIE, CSRF_COOKIE):
+def clear_session_cookies(response: Response, *, portal: str = "hospital") -> None:
+    for c in _cookies(portal):
         response.delete_cookie(c, path="/")
 
 
 async def _load_session(request: Request, db: AsyncSession) -> tuple[Session, str]:
-    token = request.cookies.get(SESSION_COOKIE)
+    token = request.cookies.get(_cookies(_portal_of(request.url.path))[0])
     if not token:
         raise HTTPException(401, "Not signed in")
     sess = (await db.execute(select(Session).where(Session.token_hash == hash_token(token)))).scalar_one_or_none()
     s = get_settings()
     t = now()
     if (sess is None or sess.revoked_at is not None or sess.expires_at <= t
-            or (sess.portal != "mother" and sess.last_seen_at <= t - timedelta(minutes=s.session_idle_minutes))):
+            or (sess.portal not in BY_PHONE and sess.last_seen_at <= t - timedelta(minutes=s.session_idle_minutes))):
         raise HTTPException(401, "Session expired, please sign in again")
     if request.method in UNSAFE:
         sent = request.headers.get(CSRF_HEADER, "")
@@ -189,12 +202,41 @@ async def mother(p: Principal = Depends(session_principal), db: AsyncSession = D
     return p
 
 
+async def family(p: Principal = Depends(session_principal), db: AsyncSession = Depends(get_db)) -> Principal:
+    """Somebody a patient named as her emergency contact."""
+    if p.portal != "family" or not p.mother_index:
+        raise HTTPException(403, "Family portal only")
+    await apply_context(db, TenantContext(scope="family", mother_index=p.mother_index))
+    return p
+
+
 async def voice_service(request: Request) -> None:
     """The voice agent authenticates with a service token (Authorization: Bearer)."""
     auth = request.headers.get("authorization", "")
     token = auth.removeprefix("Bearer ").strip()
     if not token or not constant_time_equals(hash_token(token), hash_token(get_settings().voice_service_token)):
         raise HTTPException(401, "Invalid service token")
+
+
+# --- passwords given out by an admin ------------------------------------------------
+
+def new_password() -> str:
+    """Temporary: it must be changed at the next sign-in."""
+    return secrets.token_urlsafe(12) + "aA1!"
+
+
+async def sign_out_everywhere(db: AsyncSession, user_id: uuid.UUID) -> None:
+    await db.execute(update(Session).where(Session.user_id == user_id, Session.revoked_at.is_(None))
+                     .values(revoked_at=datetime.now(timezone.utc)))
+
+
+async def reset_password(db: AsyncSession, user: User) -> str:
+    """Two-step sign-in stays on: a new password alone does not open an account that has it."""
+    password = new_password()
+    user.password_hash, user.must_change_password = hash_password(password), True
+    user.failed_logins, user.locked_until = 0, None
+    await sign_out_everywhere(db, user.id)
+    return password
 
 
 # --- rate limiting ------------------------------------------------------------------

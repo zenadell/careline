@@ -9,6 +9,10 @@ os.environ.update({
     "CARELINE_MIGRATION_DATABASE_URL": "postgresql+asyncpg://careline_owner:dev_owner_pw@localhost:5433/careline_test",
     "CARELINE_SCHEDULER_ENABLED": "false",
     "CARELINE_INBOUND_DEFAULT_HOSPITAL": "abakpa-phc",
+    "CARELINE_CALL_LOG_DIR": "",  # a developer may have it on
+    # No test may ever send a real SMS.
+    "CARELINE_TWILIO_ACCOUNT_SID": "", "CARELINE_TWILIO_AUTH_TOKEN": "", "CARELINE_TWILIO_VERIFY_SID": "",
+    "CARELINE_TWILIO_FROM": "",
 })
 
 import asyncpg  # noqa: E402
@@ -57,18 +61,19 @@ class Client:
     def __init__(self, app):
         self.http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://careline.test")
 
-    def _headers(self):
-        csrf = self.http.cookies.get("careline_csrf")
+    def _headers(self, url=""):
+        portal = next((f"_{p}" for p in ("mother", "family") if f"/{p}/" in url), "")
+        csrf = self.http.cookies.get(f"careline{portal}_csrf")
         return {"x-csrf-token": csrf} if csrf else {}
 
     async def get(self, url, **kw):
         return await self.http.get(url, **kw)
 
     async def post(self, url, json=None, csrf=True, **kw):
-        return await self.http.post(url, json=json, headers=self._headers() if csrf else {}, **kw)
+        return await self.http.post(url, json=json, headers=self._headers(url) if csrf else {}, **kw)
 
     async def patch(self, url, json=None, **kw):
-        return await self.http.patch(url, json=json, headers=self._headers(), **kw)
+        return await self.http.patch(url, json=json, headers=self._headers(url), **kw)
 
     async def login(self, email, portal="hospital", password=DEMO_PASSWORD):
         r = await self.post("/api/v1/auth/login", {"email": email, "password": password, "portal": portal}, csrf=False)

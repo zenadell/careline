@@ -10,19 +10,13 @@ from datetime import datetime, timezone
 from sqlalchemy import select, text
 
 from ..db import TenantContext, transaction
-from ..models import Call, Consent, EmergencyContact, FollowUp, Patient
-from . import audit
+from ..models import Call, EmergencyContact, FollowUp, Patient
+from . import audit, call_settings, clinical, voice_line
+from .consent import latest_consent
 from .telephony import get_telephony
 
 log = logging.getLogger("careline.scheduler")
 state = {"last_run": None, "last_error": None, "dispatched": 0}
-
-
-async def latest_consent(db, patient_id, consent_type: str) -> bool:
-    row = (await db.execute(select(Consent).where(Consent.patient_id == patient_id,
-                                                   Consent.consent_type == consent_type)
-                            .order_by(Consent.recorded_at.desc()).limit(1))).scalar_one_or_none()
-    return bool(row and row.granted)
 
 
 async def _eligibility(db, fu: FollowUp, patient: Patient | None) -> str:
@@ -38,10 +32,35 @@ async def _eligibility(db, fu: FollowUp, patient: Patient | None) -> str:
     return ""
 
 
+async def close_unfinished(ring_minutes: int) -> None:
+    """Nobody picked up in time, or the voice agent broke down and never told us how the call ended."""
+    async with transaction(TenantContext(scope="system")) as db:
+        rows = (await db.execute(text("SELECT * FROM unfinished_calls(:m)"), {"m": ring_minutes})).all()
+    for call_id, hospital_id, outcome, old in rows:
+        async with transaction(TenantContext(hospital_id=hospital_id, scope="system")) as db:
+            call = await db.get(Call, call_id, with_for_update=True)
+            await clinical.complete_call(
+                db, call, summary="" if outcome == "no_answer" else "The call broke off. Please call back.", transcript=[],
+                outcome=outcome, actor="scheduler", try_again=not old)
+        voice_line.close(call)
+
+
+async def decide_overdue() -> None:
+    """She was being asked more about a danger sign, and nothing came any more: it is decided with what is known."""
+    async with transaction(TenantContext(scope="system")) as db:
+        rows = (await db.execute(text("SELECT * FROM undecided_calls()"))).all()
+    for call_id, hospital_id in rows:
+        async with transaction(TenantContext(hospital_id=hospital_id, scope="system")) as db:
+            call = await db.get(Call, call_id, with_for_update=True)
+            if call.decide_by:
+                await clinical.ingest_symptoms(db, call, [], actor="scheduler")
+
+
 async def run_once(limit: int = 20) -> int:
     async with transaction(TenantContext(scope="system")) as db:
-        claimed = (await db.execute(text("SELECT id, hospital_id FROM claim_due_follow_ups(:n)"),
-                                    {"n": limit})).all()
+        s = await call_settings.load(db)
+        claimed = (await db.execute(text("SELECT id, hospital_id FROM claim_due_follow_ups(:n, :automatic)"),
+                                    {"n": limit, "automatic": s.automatic_calls})).all()
     telephony = get_telephony()
     placed = 0
     for fu_id, hospital_id in claimed:
@@ -81,6 +100,10 @@ async def run_once(limit: int = 20) -> int:
 async def loop(interval: int) -> None:
     while True:
         try:
+            async with transaction(TenantContext(scope="system")) as db:
+                ring_minutes = (await call_settings.load(db)).ring_minutes
+            await decide_overdue()
+            await close_unfinished(ring_minutes)
             await run_once()
             state["last_run"], state["last_error"] = datetime.now(timezone.utc).isoformat(), None
         except Exception as e:

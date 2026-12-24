@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { HoverCard } from "@/components/motion/Motion";
 import { ThemeSwitch } from "@/components/theme/ThemeSwitch";
-import { logout, saveMotherLanguage } from "@/lib/api/actions";
+import { phoneLogout, saveMotherLanguage } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
 import type { MotherProfile } from "@/lib/types";
 import { IconBadge } from "./MobileFrame";
@@ -54,7 +54,7 @@ export function MyInfoForm({
   const signOut = async () => {
     setLeaving(true);
     try {
-      await logout();
+      await phoneLogout("mother");
     } catch {
       /* already signed out */
     }

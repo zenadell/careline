@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { logout } from "@/lib/api/actions";
+import { phoneLogout } from "@/lib/api/actions";
 
 /**
  * Round "me" button with a small menu: My information, Help, Sign out.
@@ -32,7 +32,7 @@ export function AccountMenu({ align = "right" }: { align?: "right" | "left" }) {
   const signOut = async () => {
     setLeaving(true);
     try {
-      await logout();
+      await phoneLogout("mother");
     } catch {
       /* already signed out */
     }

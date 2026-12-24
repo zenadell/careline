@@ -80,6 +80,38 @@
         "description": "The patient's own words, short quote",
         "title": "Patient Words",
         "type": "string"
+      },
+      "strong": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "How bad it is. Empty if that is not known",
+        "title": "Strong"
+      },
+      "still_there": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "If it is there right now. Empty if that is not known",
+        "title": "Still There"
+      },
+      "since": {
+        "default": "",
+        "description": "Since when, in the patient's own words",
+        "title": "Since",
+        "type": "string"
       }
     },
     "required": [
@@ -92,6 +124,77 @@
   },
   "TriageResult": {
     "$defs": {
+      "Clinic": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "address": {
+            "default": "",
+            "title": "Address",
+            "type": "string"
+          },
+          "phone": {
+            "default": "",
+            "title": "Phone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "Clinic",
+        "type": "object"
+      },
+      "Help": {
+        "description": "What the backend has really done after a danger sign. The AI may claim nothing else.",
+        "properties": {
+          "hospital": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Clinic"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "own": {
+            "default": false,
+            "title": "Own",
+            "type": "boolean"
+          },
+          "family": {
+            "default": "",
+            "title": "Family",
+            "type": "string"
+          },
+          "family_name": {
+            "default": "",
+            "title": "Family Name",
+            "type": "string"
+          },
+          "family_state": {
+            "default": "",
+            "title": "Family State",
+            "type": "string"
+          },
+          "staff": {
+            "default": false,
+            "title": "Staff",
+            "type": "boolean"
+          },
+          "handed_over": {
+            "default": false,
+            "title": "Handed Over",
+            "type": "boolean"
+          }
+        },
+        "title": "Help",
+        "type": "object"
+      },
       "TriageLevel": {
         "enum": [
           "green",
@@ -132,6 +235,29 @@
         "default": "",
         "title": "Advice",
         "type": "string"
+      },
+      "why": {
+        "default": "",
+        "title": "Why",
+        "type": "string"
+      },
+      "ask_first": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Ask First",
+        "type": "array"
+      },
+      "help": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Help"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
       }
     },
     "required": [
@@ -337,6 +463,77 @@
         "title": "CallType",
         "type": "string"
       },
+      "Clinic": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "address": {
+            "default": "",
+            "title": "Address",
+            "type": "string"
+          },
+          "phone": {
+            "default": "",
+            "title": "Phone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "Clinic",
+        "type": "object"
+      },
+      "Help": {
+        "description": "What the backend has really done after a danger sign. The AI may claim nothing else.",
+        "properties": {
+          "hospital": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Clinic"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "own": {
+            "default": false,
+            "title": "Own",
+            "type": "boolean"
+          },
+          "family": {
+            "default": "",
+            "title": "Family",
+            "type": "string"
+          },
+          "family_name": {
+            "default": "",
+            "title": "Family Name",
+            "type": "string"
+          },
+          "family_state": {
+            "default": "",
+            "title": "Family State",
+            "type": "string"
+          },
+          "staff": {
+            "default": false,
+            "title": "Staff",
+            "type": "boolean"
+          },
+          "handed_over": {
+            "default": false,
+            "title": "Handed Over",
+            "type": "boolean"
+          }
+        },
+        "title": "Help",
+        "type": "object"
+      },
       "Language": {
         "enum": [
           "pcm",
@@ -429,6 +626,38 @@
             "description": "The patient's own words, short quote",
             "title": "Patient Words",
             "type": "string"
+          },
+          "strong": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "How bad it is. Empty if that is not known",
+            "title": "Strong"
+          },
+          "still_there": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "If it is there right now. Empty if that is not known",
+            "title": "Still There"
+          },
+          "since": {
+            "default": "",
+            "description": "Since when, in the patient's own words",
+            "title": "Since",
+            "type": "string"
           }
         },
         "required": [
@@ -479,6 +708,29 @@
             "default": "",
             "title": "Advice",
             "type": "string"
+          },
+          "why": {
+            "default": "",
+            "title": "Why",
+            "type": "string"
+          },
+          "ask_first": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ask First",
+            "type": "array"
+          },
+          "help": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Help"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -571,6 +823,30 @@
         "default": "",
         "title": "Outcome",
         "type": "string"
+      },
+      "call_back_minutes": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Call Back Minutes"
+      },
+      "family_coming": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Family Coming"
       }
     },
     "required": [

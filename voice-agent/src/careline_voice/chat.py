@@ -54,9 +54,10 @@ async def build(call_type: CallType, patient_id: str | None, phone: str | None, 
                                     language=contact.language, call_id=call.call_id)
         instructions = family_alert_instructions(contact, patient, call.reason or "danger signs")
     else:
-        controller = CallController(backend, call.call_type, patient, caller_phone=patient.phone, call_id=call.call_id)
-        instructions = checkin_instructions(patient)
-    return s, controller, CareLineAgent(controller, instructions, phone_call=False)
+        controller = CallController(backend, call.call_type, patient, caller_phone=patient.phone, call_id=call.call_id,
+                                    told_earlier=call.told_earlier)
+        instructions = checkin_instructions(patient, told=call.told_earlier if call.reason else None)
+    return s, controller, CareLineAgent(controller, instructions)
 
 
 async def chat(call_type: CallType, patient_id: str | None, phone: str | None, call_id: str | None = None) -> None:
@@ -67,7 +68,7 @@ async def chat(call_type: CallType, patient_id: str | None, phone: str | None, c
           "'quit' to stop) ---")
     async with google.LLM(model=s.gemini_text_model) as llm, AgentSession(llm=llm) as session:
         _print_events(await session.start(agent, capture_run=True))
-        while not agent.ended:
+        while not controller.finished:
             try:
                 line = input("\nYou: ").strip()
             except EOFError:

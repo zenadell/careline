@@ -9,6 +9,18 @@
 > - Since then, on the frontend: the assigned worker can be chosen when registering a patient and changed on her profile; calls, follow-ups and alerts have page buttons (20 per page, total from `X-Total-Count`).
 > - Follow-up tabs use several statuses at once: `GET /follow-ups?status=scheduled,dispatching,in_progress` (item 11, built).
 >
+> **24 Dec 2026, getting help in an emergency (built in the backend and connected to these screens):**
+> - No screen sends anybody to 112 any more: CareLine is the emergency line. The mother has **I need help now** (`HelpNow`, `/mother/call/help`) and sees live what is being done for her.
+> - New family screen for her husband or guardian: `/family` and `/family/login`. It rings when she cannot come by herself.
+> - Alerts show "Take charge now" when nobody is bringing her, which hospital she was sent to, and cases sent over by another facility.
+> - Patient page: "Her Phone" (confirm the number, give her or her husband a sign-in code). SMS is optional.
+> - Settings: where the facility is, so CareLine can find the nearest one.
+> - Alert page: what she said (how strong, still there, since when), every step CareLine took with its time, and what her family was told. It updates itself while her family is being called (`KeepFresh`).
+> - Family page: after a call or a missed call it keeps showing who needs them, what she told CareLine (only if they picked up) and where to take her.
+> - Calls, patient and alert pages show one full report of a call (`CaseReportCard`: what was found out, what to do now, her own words, what was not asked, her family, every step). Code puts it together in the backend (`report`); a chosen call stands above the list.
+> - The ringing screens of the mother and her family ring out loud (`ringing.ts`, `RingSound`), also in a tab that is not in front. Before the first touch on a page a browser allows no sound; then the screen says so.
+> - `next dev` can be opened from a phone on the same Wi-Fi **or hotspot** (`allowedDevOrigins`). Clinic pages work there. To answer a call on that phone the page must be https, because browsers give the microphone only to secure pages.
+>
 > The original request is kept below for reference.
 
 The frontend is connected to every endpoint in `backend/API.md` that a screen uses.
@@ -108,7 +120,9 @@ Priority: **P1** = a screen is empty or a button can't work. **P2** = the screen
 
 ## New request
 
-### 12. Password reset (P2)
+### 12. Password reset (P2): built, 24 Dec 2026
+Both `reset-password` routes below exist, with buttons in Team & Settings and in the admin's accounts list. A facility admin gets a 409 for someone who also works at another facility: the CareLine team resets that one.
+
 **Screens:** Staff and admin sign-in (`/login`, `/admin/login`), Team & Settings.
 **Now:** a forgotten password can't be reset. The "Forgot password?" link on the sign-in page only explains this and points to the facility admin or the CareLine team.
 **Later, either of:**

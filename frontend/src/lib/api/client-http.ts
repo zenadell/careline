@@ -5,15 +5,17 @@
  */
 import { toApiError } from "./errors";
 
-function csrf(): string {
-  const m = document.cookie.match(/(?:^|; )careline_csrf=([^;]+)/);
+function csrf(path: string): string {
+  // Mothers and their family have their own sign-in, separate from the clinic's.
+  const portal = /^\/(mother|family)\//.exec(path)?.[1];
+  const m = document.cookie.match(new RegExp(`(?:^|; )careline_${portal ? `${portal}_` : ""}csrf=([^;]+)`));
   return m ? decodeURIComponent(m[1]) : "";
 }
 
 export async function call<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { accept: "application/json" };
   if (body !== undefined) headers["content-type"] = "application/json";
-  if (method !== "GET") headers["x-csrf-token"] = csrf();
+  if (method !== "GET") headers["x-csrf-token"] = csrf(path);
   const res = await fetch(`/api/v1${path}`, {
     method,
     headers,

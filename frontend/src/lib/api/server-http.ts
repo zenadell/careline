@@ -11,9 +11,9 @@ import { ApiError, toApiError } from "./errors";
 /** Where the backend runs. Server-only setting; defaults to the local dev backend. */
 const BACKEND = process.env.CARELINE_API_URL ?? "http://127.0.0.1:8000";
 
-const FORWARDED = ["careline_session", "careline_csrf"];
+const FORWARDED = ["careline_session", "careline_csrf", "careline_mother_session", "careline_mother_csrf", "careline_family_session", "careline_family_csrf"];
 
-type Opts = { portal: "hospital" | "mother" | "admin"; allow404?: boolean };
+type Opts = { portal: "hospital" | "mother" | "family" | "admin"; allow404?: boolean };
 
 async function backendFetch(path: string, opts: Opts): Promise<Response | null> {
   const jar = await cookies();
@@ -26,7 +26,7 @@ async function backendFetch(path: string, opts: Opts): Promise<Response | null> 
   if (res.ok) return res;
 
   const err = await toApiError(res);
-  const login = opts.portal === "mother" ? "/mother/login" : opts.portal === "admin" ? "/admin/login" : "/login";
+  const login = opts.portal === "hospital" ? "/login" : `/${opts.portal}/login`;
   // Not signed in, session expired, MFA still pending, or a password change is due → sign-in page.
   if (res.status === 401) redirect(`${login}?reason=${encodeURIComponent(err.message)}`);
   if (res.status === 403 && /password change/i.test(err.message)) redirect(`${login}?step=password`);
