@@ -243,7 +243,7 @@ async def test_a_slow_agent_does_not_keep_a_call_from_ringing(client, nurse, set
 async def test_after_a_restart_the_backend_is_back_in_its_calls(client, nurse, settings, livekit):
     """24 December, 18:56: restarted while Chinedu was on the phone. For the clinic, his call never ended."""
     key, over = (await ring(nurse, "Restart Mother"))["call_id"], str(uuid.uuid4())
-    livekit.rooms += [f"careline-line-{key}", f"careline-web-{over}", "careline-wake-x", "careline-line-emergency-+234"]
+    livekit.rooms += [f"careline-line-{key}", f"careline-line-{over}", f"careline-web-{over}", "careline-wake-x", "careline-line-emergency-+234"]
     await voice_line.back_into_running_calls()
     assert list(voice_line._lines) == [f"careline-line-{key}"]
     line = voice_line._lines[f"careline-line-{key}"]

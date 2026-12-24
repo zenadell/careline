@@ -181,6 +181,8 @@ async def back_into_running_calls() -> None:
         return log.warning("could not look for running calls: %s", e)
     for room in rooms:
         if (its := re.fullmatch(r"careline-line-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", room.name)) and room.name not in _lines:
+            if not (await Line._ours("GET", f"/api/voice/calls/{its[1]}/context", "")).is_success:
+                continue  # it is over, or it is a call of another backend with the same LiveKit account: the laptop's, or the live one's
             line = open_line(its[1], its[1])
             line.talking = True
             log.info("back on the line of call %s", its[1])
