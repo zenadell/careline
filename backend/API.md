@@ -141,7 +141,11 @@ Calls on her screen: `GET /call`, `POST /call/answer`, `POST /call/decline`.
 `GET /call` also has `last` when nothing rings and the case is still open: `{at, about, picked_up, coming, told, rings_again, go_to}`.
 `told` (what she told CareLine) is empty unless they picked up.
 
-For her emergency contact (husband, mother, sister). They sign in with the number she gave, and the SMS code: `POST /otp/request`,
+For her emergency contact (husband, mother, sister). **The mother invites them**, so they need no code: `POST /mother/family/invite` →
+`{token, name, phone}`; her page makes the link `/family/join#token` and she sends it from her own phone; `POST /family/join {token}` signs
+them in (410 when it was used, replaced or is older than three days). An invited person sees only the mother who invited them, never
+another one who gave the same number. `GET /mother/me` has `contact: {first_name, joined}`.
+Or they sign in with the number she gave, and the SMS code: `POST /otp/request`,
 `POST /otp/verify` (404 when nobody named this number), `POST /logout`; `GET /me` (who they are the contact for, nothing medical); `GET /call`,
 `POST /call/answer`, `POST /call/decline`. Own cookies, so the clinic, the mother and the family can be open in one browser.
 

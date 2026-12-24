@@ -3,6 +3,7 @@ import { CountUp, Reveal } from "@/components/motion/Motion";
 import { BabyOrb } from "@/components/mother/BabyOrb";
 import { CallbackButton } from "@/components/mother/CallbackButton";
 import { HelpNow } from "@/components/mother/HelpNow";
+import { InviteFamily } from "@/components/mother/InviteFamily";
 import { KickCounter } from "@/components/mother/KickCounter";
 import { Content, IconBadge, MobileFrame, SoftCard } from "@/components/mother/MobileFrame";
 import { ProgressRing } from "@/components/mother/ProgressRing";
@@ -43,6 +44,7 @@ export default async function MotherHomePage() {
         </Reveal>
 
         {h.stage === "unknown" && <TellPregnancy />}
+        {h.contact && !h.contact.joined && <InviteFamily firstName={h.contact.firstName} joined={false} me={h.firstName} />}
         {h.stage === "born" && (
           <SoftCard delay={0.08} className="!bg-rose-soft flex items-center gap-gutter-md">
             <IconBadge icon="balloon-heart-fill" />

@@ -382,6 +382,7 @@ export async function getMotherHome(): Promise<MotherHome> {
   return {
     firstName: rec?.first_name ?? "there",
     stage: !pg ? "unknown" : pg.status === "delivered" ? "born" : "pregnant",
+    contact: rec?.contact ? { firstName: rec.contact.first_name, joined: rec.contact.joined } : undefined,
     bornOn: pg?.delivery_date ? fmtDate(pg.delivery_date) : undefined,
     journey: journeyFrom(pg?.edd, pg?.weeks, pg?.trimester, pg?.days),
     hospital: rec?.facility.name ?? "your clinic",

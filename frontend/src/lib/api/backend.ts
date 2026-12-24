@@ -328,6 +328,8 @@ export interface BMotherMe {
   records: {
     first_name: string;
     facility: { name: string; address: string | null; phone: string | null };
+    /** Whom CareLine rings for her. `joined`: they are on CareLine, so their page can ring. */
+    contact: { first_name: string; joined: boolean } | null;
     next_call_at: string | null;
     rings_here: boolean;
     pregnancies: { edd: string; days: number | null; status: string; delivery_date: string | null; weeks: number | null; trimester: 1 | 2 | 3 | null }[];

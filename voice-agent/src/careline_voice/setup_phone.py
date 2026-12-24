@@ -10,10 +10,13 @@ Works with any SIP provider LiveKit supports (Twilio, Plivo, Telnyx, ...). Reads
   CARELINE_PHONE_NUMBER    the number you bought, E.164 (+1415...)
   SIP_TERMINATION_URI      provider's SIP address for outgoing calls (Twilio: <name>.pstn.twilio.com)
   SIP_USERNAME, SIP_PASSWORD   the credential list you attached to that trunk at the provider
+  SIP_CALLER               with --outgoing: the number people see, or empty for the account's own (it is then the SIP_USERNAME)
 
 Usage:  uv run careline-phone setup             calls are answered on LiveKit's server
         uv run careline-phone setup --here      calls are answered by the voice agent on this computer
         uv run careline-phone setup --incoming   a number rented from LiveKit itself: it only receives calls and needs no provider
+        uv run careline-phone setup --outgoing   an account that only calls out; who answers calls to CareLine stays as it is
+        uv run careline-phone ring +234...       rings one phone for a moment, without the AI: does the line reach it?
         uv run careline-phone status
 Run it again after changing the number or the place: it changes what is there.
 """
@@ -72,23 +75,64 @@ async def incoming(here: bool = False) -> None:
           "CARELINE_TELEPHONY=incoming and CARELINE_PHONE_NUMBER=<the number>")
 
 
+async def _call_out_with(lk: api.LiveKitAPI, v: dict[str, str], caller: str) -> None:
+    outs = (await lk.sip.list_outbound_trunk(api.ListSIPOutboundTrunkRequest())).items
+    out = next((t for t in outs if t.name == OUT_NAME), None)
+    if out is None:
+        await lk.sip.create_outbound_trunk(api.CreateSIPOutboundTrunkRequest(trunk=api.SIPOutboundTrunkInfo(
+            name=OUT_NAME, address=v["SIP_TERMINATION_URI"], numbers=[caller],
+            auth_username=v["SIP_USERNAME"], auth_password=v["SIP_PASSWORD"])))
+        print("created outbound trunk")
+    else:
+        await lk.sip.update_outbound_trunk_fields(out.sip_trunk_id, address=v["SIP_TERMINATION_URI"], numbers=[caller],
+                                                  auth_username=v["SIP_USERNAME"], auth_password=v["SIP_PASSWORD"])
+        print("updated outbound trunk")
+
+
+async def outgoing() -> None:
+    v = _need("SIP_TERMINATION_URI", "SIP_USERNAME", "SIP_PASSWORD")
+    async with _lk() as lk:
+        await _call_out_with(lk, v, os.getenv("SIP_CALLER") or v["SIP_USERNAME"])
+    print("CareLine can ring real phones now. Try it: careline-phone ring +234...\n"
+          "If that works, set CARELINE_TELEPHONY=livekit in the backend's settings and restart it.")
+
+
+async def ring(number: str) -> bool:
+    """Rings, and hangs up a few seconds after somebody answers. No AI is started, so it only costs the seconds of the call."""
+    number, room = number.replace(" ", ""), "careline-ring-test"
+    if not number.startswith("+"):
+        sys.exit("Write the number with + and the country, like +2348031234567")
+    async with _lk() as lk:
+        trunk = next((t for t in (await lk.sip.list_outbound_trunk(api.ListSIPOutboundTrunkRequest())).items if t.name == OUT_NAME), None)
+        if trunk is None:
+            sys.exit("There is no line to call out yet. Run: careline-phone setup --outgoing")
+        try:
+            await lk.sip.create_sip_participant(api.CreateSIPParticipantRequest(
+                room_name=room, sip_trunk_id=trunk.sip_trunk_id, sip_call_to=number, participant_identity="ring-test",
+                wait_until_answered=True))
+            print("answered: the line reaches this phone")
+            await asyncio.sleep(3)
+            return True
+        except api.TwirpError as e:
+            sip = e.metadata.get("sip_status_code", "?") if e.metadata else "?"
+            print(f"not answered. SIP {sip}: " + {"486": "busy or declined, so it did ring", "480": "nobody picked up", "408": "nobody picked up",
+                  "487": "nobody picked up", "401": "wrong login or password", "403": "the provider does not allow this call",
+                  "407": "wrong login or password", "402": "no credit left"}.get(sip, e.message))
+            return sip in ("486", "480", "408", "487")
+        finally:
+            try:
+                await lk.room.delete_room(api.DeleteRoomRequest(room=room))
+            except api.TwirpError:
+                pass  # it was never made
+
+
 async def setup(here: bool = False) -> None:
     v = _need("CARELINE_PHONE_NUMBER", "SIP_TERMINATION_URI", "SIP_USERNAME", "SIP_PASSWORD")
     number = v["CARELINE_PHONE_NUMBER"].replace(" ", "")
     if not number.startswith("+"):
         sys.exit("CARELINE_PHONE_NUMBER must be in +<country><number> form, e.g. +14155550123")
     async with _lk() as lk:
-        outs = (await lk.sip.list_outbound_trunk(api.ListSIPOutboundTrunkRequest())).items
-        out = next((t for t in outs if t.name == OUT_NAME), None)
-        if out is None:
-            out = await lk.sip.create_outbound_trunk(api.CreateSIPOutboundTrunkRequest(trunk=api.SIPOutboundTrunkInfo(
-                name=OUT_NAME, address=v["SIP_TERMINATION_URI"], numbers=[number],
-                auth_username=v["SIP_USERNAME"], auth_password=v["SIP_PASSWORD"])))
-            print("created outbound trunk")
-        else:
-            await lk.sip.update_outbound_trunk_fields(out.sip_trunk_id, address=v["SIP_TERMINATION_URI"], numbers=[number],
-                                                      auth_username=v["SIP_USERNAME"], auth_password=v["SIP_PASSWORD"])
-            print("updated outbound trunk")
+        await _call_out_with(lk, v, number)
 
         ins = (await lk.sip.list_inbound_trunk(api.ListSIPInboundTrunkRequest())).items
         inbound = next((t for t in ins if t.name == IN_NAME), None)
@@ -123,11 +167,15 @@ async def status() -> None:
 def main() -> None:
     load_dotenv()
     p = argparse.ArgumentParser(description="Connect a phone number to CareLine via LiveKit SIP")
-    p.add_argument("command", choices=["setup", "status"])
+    p.add_argument("command", choices=["setup", "status", "ring"])
+    p.add_argument("number", nargs="?", default="", help="for ring: the phone to try, like +2348031234567")
     p.add_argument("--here", action="store_true", help="the voice agent on this computer answers, not the one on LiveKit's server")
     p.add_argument("--incoming", action="store_true", help="a number rented from LiveKit, which can only receive calls")
+    p.add_argument("--outgoing", action="store_true", help="an account that only calls out")
     a = p.parse_args()
-    asyncio.run((incoming if a.incoming else setup)(a.here) if a.command == "setup" else status())
+    if a.command == "ring":
+        sys.exit(0 if asyncio.run(ring(a.number)) else 1)
+    asyncio.run(status() if a.command == "status" else outgoing() if a.outgoing else (incoming if a.incoming else setup)(a.here))
 
 
 if __name__ == "__main__":

@@ -240,9 +240,11 @@ async def test_she_declines_or_does_not_pick_up_and_no_ai_rings_her_for_it(nurse
     call_id = await rings_her(nurse, kemi, room)
     call = await until(lambda: _over(nurse, call_id))
     assert call["status"] == "no_answer" and call["report"]["title"] == "She did not pick up"
-    before = len((await nurse.get(f"{H}/calls")).json())
+    async def hers():
+        return [c["id"] for c in (await nurse.get(f"{H}/calls")).json() if c["patient_id"] == kemi.id]
+    before = await hers()
     await scheduler.run_once()
-    assert len((await nurse.get(f"{H}/calls")).json()) == before
+    assert await hers() == before
     assert not [a for a in (await nurse.get(f"{H}/alerts")).json() if a["patient_id"] == kemi.id]
 
 

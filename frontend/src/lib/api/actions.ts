@@ -64,6 +64,9 @@ export interface MotherSignUp {
 }
 export const signUpMother = (input: MotherSignUp) => call<{ ok: true }>("POST", "/mother/signup", input);
 export const tellMyPregnancy = (kind: "due" | "period" | "born", day: string) => call<unknown>("POST", "/mother/pregnancy", { kind, day });
+/** The secret of a link that signs in the person CareLine rings for her. */
+export const inviteFamily = () => call<{ token: string; name: string; phone: string }>("POST", "/mother/family/invite");
+export const joinFamily = (token: string) => call<{ ok: true }>("POST", "/family/join", { token });
 export const phoneLogout = (portal: PhonePortal) => call<{ ok: true }>("POST", `/${portal}/logout`);
 
 /* ---------- Their calls, answered in this browser while there is no phone line ---------- */

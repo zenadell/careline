@@ -48,6 +48,8 @@ Auth Token, and the Verify Service SID (`VA…`). No phone number has to be boug
   (the number used to sign up is confirmed already). Good enough to show it on a real phone.
 - **For everybody:** the account must be upgraded. Then allow only Nigeria in Verify > Settings > Geo permissions.
 
+Her family needs no code: she sends them a link from her own phone.
+
 `CARELINE_SMS_CODES_PER_DAY` (200) stops sending when somebody tries to run up the bill. The made-up demo numbers
 (+234 800 000 0xxx) never get an SMS: they open with `CARELINE_DEMO_CODE`.
 

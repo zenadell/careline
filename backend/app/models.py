@@ -213,6 +213,11 @@ class EmergencyContact(Base):
     phone: Mapped[str] = mapped_column(EncryptedText("emergency_contacts.phone"))
     phone_index: Mapped[str | None] = mapped_column(String(64), index=True)
     language: Mapped[str] = mapped_column(String(10), default="pcm")
+    # The mother invites them with a link (services/invite.py), so they need no code by SMS.
+    invite_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    invite_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    guest_index: Mapped[str | None] = mapped_column(String(64), unique=True)  # opens only this one contact, unlike phone_index
+    joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Pregnancy(Base):

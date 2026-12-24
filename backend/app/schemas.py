@@ -302,6 +302,10 @@ class ContactIn(Strict):
         return _phone(v)
 
 
+class FamilyJoinIn(Strict):
+    token: str = Field(min_length=20, max_length=100)
+
+
 class SignUpIn(OtpRequestIn):
     """A mother makes her own account. `proof` comes with the right code (otp/verify)."""
     proof: str = Field(max_length=100)

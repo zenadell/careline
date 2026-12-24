@@ -3,7 +3,7 @@
 Next.js 16 (App Router) + TypeScript + Tailwind CSS v4. Three portals:
 
 - **Hospital portal** (`/overview`, `/patients`, `/alerts`, `/calls`, `/follow-ups`, `/appointments`, `/reports`, `/settings`), with staff sign-in at `/login`
-- **Mother portal** (`/mother/...`), with her own sign-up at `/mother/signup` and phone + SMS code sign-in at `/mother/login`
+- **Mother portal** (`/mother/...`), with her own sign-up at `/mother/signup` and phone + SMS code sign-in at `/mother/login`; her family joins with the link she sends them (`/family/join`)
 - **Platform admin** (`/admin`, `/admin/facilities`, `/admin/call-settings`, `/admin/users`, `/admin/audit`), with sign-in at `/admin/login`. Admins always use 2-step sign-in: the first time, the page shows a QR code for an authenticator app
 - **Public:** portal chooser `/` and facility sign-up `/register` (creates a pending facility for an admin to approve)
 

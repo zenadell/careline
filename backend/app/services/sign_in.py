@@ -114,6 +114,8 @@ async def check(db: AsyncSession, request: Request, response: Response, portal: 
         return {"ok": True, "account": False, "proof": _proof(idx, int(time.time()) + PROOF_LASTS)}
     if by_sms and portal == "mother":
         await _it_is_her_phone(db, idx)
+    if portal == "family":
+        await db.execute(text("SELECT family_joined(:i)"), {"i": idx})
     await open_session(db, request, response, portal, idx)
     return {"ok": True, "account": True}
 

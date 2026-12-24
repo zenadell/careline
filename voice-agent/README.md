@@ -149,6 +149,11 @@ CARELINE_TEST_CALL=checkin:p_amaka uv run python -m careline_voice.worker consol
 calls. `lk number search --country-code US`, `lk number purchase --numbers +1…`, then `uv run careline-phone setup --incoming` and the two
 settings it prints. She rings the number from any phone, without internet, and CareLine answers. CareLine itself keeps ringing her on her own page.
 
+**Only calls that go out, prepaid.** Any calling account with a login and password works (Zadarma for example: about $0.10 a minute to
+Nigerian mobiles, and the phones that are rung need not be confirmed anywhere). Put `SIP_TERMINATION_URI` (`sip.zadarma.com`), `SIP_USERNAME` and
+`SIP_PASSWORD` into `.env`, then `uv run careline-phone setup --outgoing`. `uv run careline-phone ring +234…` rings one phone without the AI, to see
+whether the line reaches it. It works beside the free number above.
+
 **Both ways, paid.** We use **Twilio Elastic SIP Trunking** with a US number for the hackathon (reliable, instant sign-up, tested
 by LiveKit; calls to Nigerian mobiles about $0.23/min). Any LiveKit-supported SIP provider works the same way.
 

@@ -361,6 +361,8 @@ export interface MotherHome {
   stage: "unknown" | "pregnant" | "born";
   /** Only when the baby is born. */
   bornOn?: string;
+  /** Whom CareLine rings for her, and whether they have joined. */
+  contact?: { firstName: string; joined: boolean };
   journey: PregnancyJourney;
   hospital: string;
   nextAppointment: { when: string; where: string; /** yyyy-mm-dd */ date?: string };

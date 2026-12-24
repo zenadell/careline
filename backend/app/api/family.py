@@ -1,7 +1,7 @@
 """The screen of the person CareLine rings when a patient needs help: her husband, sister or neighbour.
 
-While there is no phone line, the call to the family is answered here. They sign in with their own number and the code
-that comes to it by SMS. They see who they are the contact of, and nothing of her file."""
+While there is no phone line, the call to the family is answered here. The mother sends them
+a link that signs them in, or they use their own number and the code that comes to it by SMS. They see who they are the contact of, and nothing of her file."""
 
 from __future__ import annotations
 
@@ -13,9 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import at_hospital, get_db
 from ..models import Alert, Call, EmergencyContact, FollowUp, Hospital, Patient, Session
-from ..schemas import OtpRequestIn, OtpVerifyIn
+from ..schemas import FamilyJoinIn, OtpRequestIn, OtpVerifyIn
 from ..security import Principal, clear_session_cookies, family
-from ..services import sign_in, webcall
+from ..services import invite, sign_in, webcall
 from ..services.clinical import in_plain_words, what_she_said
 
 router = APIRouter(prefix="/api/v1/family", tags=["family"])
@@ -30,6 +30,13 @@ async def request_code(body: OtpRequestIn, request: Request, db: AsyncSession = 
 @router.post("/otp/verify")
 async def verify_code(body: OtpVerifyIn, request: Request, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
     return await sign_in.check(db, request, response, "family", body.phone, body.code)
+
+
+@router.post("/join", status_code=201)
+async def join(body: FamilyJoinIn, request: Request, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
+    """They opened the link she sent them."""
+    await invite.accept(db, request, response, body.token)
+    return {"ok": True}
 
 
 @router.post("/logout")

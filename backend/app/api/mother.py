@@ -30,7 +30,7 @@ from ..models import (
 from ..rules.pregnancy import gestational_weeks
 from ..schemas import CallbackRequestIn, MotherProfileIn, OtpRequestIn, OtpVerifyIn, PhonePositionIn, PregnancyIn, SignUpIn
 from ..security import Principal, clear_session_cookies, client_ip, limiter, mother
-from ..services import audit, call_settings, enrol, nurse_calls, sign_in, webcall
+from ..services import audit, call_settings, enrol, invite, nurse_calls, sign_in, webcall
 from ..services import help as getting_help
 from ..services.appointments import LAGOS, hhmm
 from ..services.clinical import patient_facing_summary
@@ -200,6 +200,7 @@ async def me(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, 
                                   .order_by(Appointment.scheduled_for))).scalars().all()
         calls = (await db.execute(select(Call).where(Call.patient_id == pt.id).order_by(Call.created_at.desc())
                                   .limit(20))).scalars().all()
+        ec = (await db.execute(select(EmergencyContact).where(EmergencyContact.patient_id == pt.id))).scalars().first()
         next_call = (await db.execute(select(func.min(FollowUp.scheduled_at)).where(
             FollowUp.patient_id == pt.id, FollowUp.call_type == "checkin", FollowUp.status == "scheduled",
             FollowUp.scheduled_at >= func.now()))).scalar_one()
@@ -217,6 +218,7 @@ async def me(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, 
         out.append({
             "first_name": pt.full_name.split()[0],
             "facility": {"name": h.name, "address": h.address, "phone": h.phone},
+            "contact": {"first_name": ec.name.split()[0], "joined": ec.joined_at is not None} if ec else None,
             "next_call_at": next_call,
             "rings_here": on_her_screen(pt.phone),  # on her CareLine page, not as an ordinary phone call
             "pregnancies": [{"edd": g.edd, "days": (today - g.lmp).days if g.status == "active" else None, "status": g.status, "delivery_date": g.delivery_date,
@@ -243,6 +245,12 @@ async def my_pregnancy(body: PregnancyIn, request: Request, p: Principal = Depen
     await audit.record(db, "pregnancy.recorded", actor_type="mother", actor_id=p.session_id, hospital_id=pt.hospital_id,
                        entity_type="patient", entity_id=pt.id, ip=client_ip(request), details={"kind": body.kind})
     return {"edd": pg.edd, "status": pg.status}
+
+
+@router.post("/family/invite", status_code=201)
+async def invite_family(request: Request, p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, scope="function")):
+    """The secret of a link that signs in the person CareLine rings for her. She sends it from her own phone (services/invite.py)."""
+    return await invite.make(db, request, await _active_record(db), p.session_id)
 
 
 @router.post("/callback-request", status_code=201)
