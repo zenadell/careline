@@ -268,6 +268,34 @@ async def test_she_is_called_back_when_she_asked_for_it(nurse, voice, owner_db):
     await voice.post(f"/api/voice/calls/{again['id']}/complete", json={"summary": "Done."})
 
 
+async def test_a_call_back_is_over_when_she_has_had_her_check_in_meanwhile(nurse, voice, owner_db):
+    """24 December: she asked at 14:26 to be called back, had her check-in at 18:01 with a danger sign, was rung again at 18:42, and
+    the old danger sign came along as if she had just said it. The nurses got the same red alert twice."""
+    pid = await find_patient(nurse, "Amaka")
+
+    async def waiting() -> list[dict]:
+        return [f for f in (await nurse.get("/api/v1/hospital/follow-ups?status=scheduled")).json()
+                if f["patient_id"] == pid and f["reason"] == clinical.CALL_BACK]
+
+    first = await _ringing_call(nurse, pid)
+    await voice.post(f"/api/voice/calls/{first}/symptoms", json={"symptoms": [{"code": "fever", "present": False, "confidence": 0.9}]})
+    await voice.post(f"/api/voice/calls/{first}/complete", json={"summary": "Had to go.", "call_back_minutes": 120})
+    [booked] = await waiting()
+    second = await _ringing_call(nurse, pid)
+    await voice.post(f"/api/voice/calls/{second}/symptoms", json={"symptoms": [{"code": "fever", "present": True, "confidence": 0.9}]})
+    await voice.post(f"/api/voice/calls/{second}/complete", json={"summary": "Fever."})
+    assert await waiting() == []
+
+    # Even if that call back went out all the same, the later fever is not told as if it came from the call she had to leave.
+    await owner_db.execute("UPDATE follow_ups SET status = 'scheduled', scheduled_at = now() WHERE id = $1", booked["id"])
+    await owner_db.execute("UPDATE calls SET ended_at = ended_at + interval '2 minutes' WHERE id = $1", second)
+    await scheduler.run_once()
+    again = next(c for c in (await nurse.get(f"/api/v1/hospital/calls?patient_id={pid}")).json() if c["status"] == "ringing")
+    told = (await voice.get(f"/api/voice/calls/{again['id']}/context")).json()["told_earlier"]
+    assert [(t["code"], t["present"]) for t in told] == [("fever", False)]
+    await voice.post(f"/api/voice/calls/{again['id']}/complete", json={"summary": "Done."})
+
+
 async def test_her_husband_says_when_she_is_back(nurse, voice, owner_db):
     """One more call at that time, not that one and the usual second try. And "tomorrow" is not at 6 in the morning."""
     pid = await find_patient(nurse, "Amaka")

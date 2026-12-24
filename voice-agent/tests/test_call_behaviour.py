@@ -171,6 +171,15 @@ async def test_on_the_call_back_she_is_not_asked_everything_again(backend):
     assert "CareLine again" not in checkin_instructions(c.patient) and "CareLine again" in checkin_instructions(c.patient, told=[])
 
 
+@pytest.mark.parametrize("reason", ["caller_must_go", "not_the_patient"])
+async def test_her_old_answers_are_no_news(backend, reason):
+    """24 December, 18:42: a call back. She only said "all right, bye bye", and her danger signs from before went out as a new alert."""
+    told = [SymptomReport(code="severe_headache", present=True, confidence=0.9), SymptomReport(code="blurred_vision", present=True, confidence=0.9)]
+    c = CallController(backend, CallType.CHECKIN, backend.patients["p_amaka"], told_earlier=told)
+    out = await c.record_and_finish(told, "She had to go.", reason, 0)
+    assert "Saved" in out and c.finished and c.triage is None
+
+
 async def test_wrong_person_ends_the_call_and_she_is_tried_again(checkin):
     checkin.finish_call("A neighbour answered.", "not_the_patient")
     report = await checkin.finish([])

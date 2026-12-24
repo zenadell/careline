@@ -718,7 +718,9 @@ class CallController:
         new = [r for r in reports if _key(r) not in self.symptoms or self.symptoms[_key(r)].present != r.present]
         decide = self.undecided and (self._leaving or not self._may_ask_more() or self._sent_back >= 2)
         self._leaving = self._leaving or decide  # nothing more is asked: the rules engine decides with what is known
-        if not (new or decide) and (self.triage or not self.symptoms or self.undecided):  # else: on a call back she had nothing to add
+        # On a call back she had nothing to add: now it is decided with what she said before. Not if this check was never done: her old
+        # answers are no news, and on 24 December, 18:42, "bye bye" became a second red alert.
+        if not (new or decide) and (self.triage or not self.symptoms or self.undecided or reason != "all_done"):
             return self.finish_call(summary, reason, call_back_minutes)
         if reason == "caller_must_go":
             self._reminders = MAX_REMINDERS  # ask nothing more, only keep what she said

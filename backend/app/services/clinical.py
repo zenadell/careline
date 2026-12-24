@@ -8,7 +8,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import (
@@ -243,6 +243,8 @@ async def complete_call(db: AsyncSession, call: Call, *, summary: str, transcrip
         if retry_at:
             fu.status, fu.scheduled_at, fu.last_error = "scheduled", back_at or retry_at, "no answer, will try again"
             back_at = None  # her husband said when she is back: one more call, not two
+    if call.call_type == "checkin" and call.status == "completed":
+        await _no_need_to_ring_again(db, call, anyway=back_at is not None)
     if back_at:
         db.add(FollowUp(hospital_id=call.hospital_id, patient_id=call.patient_id, call_type="checkin", scheduled_at=back_at,
                         reason=CALL_BACK))
@@ -254,6 +256,16 @@ async def complete_call(db: AsyncSession, call: Call, *, summary: str, transcrip
     await _her_phone_rang(db, call)
     await audit.record(db, "call.completed", actor_type="service", actor_id=actor, hospital_id=call.hospital_id,
                        entity_type="call", entity_id=call.id, details={"outcome": call.status})
+
+
+async def _no_need_to_ring_again(db: AsyncSession, call: Call, *, anyway: bool) -> None:
+    """She has had her check-in now, or said when to ring instead. A call back she asked for before it, or another try of a call she
+    missed, would ask it all again."""
+    if anyway or (await db.execute(select(SymptomObservation.id).where(SymptomObservation.call_id == call.id).limit(1))).first():
+        await db.execute(update(FollowUp).where(
+            FollowUp.patient_id == call.patient_id, FollowUp.call_type == "checkin", FollowUp.status == "scheduled",
+            or_(FollowUp.reason == CALL_BACK, FollowUp.attempts > 0))
+            .values(status="cancelled", last_error="she has had her check-in"))
 
 
 async def _her_phone_rang(db: AsyncSession, call: Call) -> None:

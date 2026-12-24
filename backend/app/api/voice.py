@@ -62,11 +62,12 @@ async def _patient_context(db: AsyncSession, pt: Patient) -> dict:
     }
 
 
-async def _told_earlier(db: AsyncSession, call: Call) -> list[dict]:
-    """What she said on her last call, if that was only a short while ago: she is not asked all of it again."""
+async def _told_earlier(db: AsyncSession, call: Call, booked: FollowUp) -> list[dict]:
+    """What she said on the call she had to leave, if that was only a short while ago: she is not asked all of it again. Never from any
+    other call: on 24 December, 18:42, the danger signs of a later one came along, and the nurses got the same red alert twice."""
     last = (await db.execute(select(Call.id).where(
         Call.patient_id == call.patient_id, Call.call_type == "checkin", Call.id != call.id,
-        Call.ended_at >= datetime.now(timezone.utc) - timedelta(hours=3))
+        Call.ended_at >= datetime.now(timezone.utc) - timedelta(hours=3), Call.ended_at <= booked.created_at + timedelta(minutes=1))
         .order_by(Call.ended_at.desc()).limit(1))).scalar_one_or_none()
     rows = (await db.execute(select(SymptomObservation).where(SymptomObservation.call_id == last)
                              .order_by(SymptomObservation.created_at))).scalars() if last else []
@@ -109,7 +110,7 @@ async def call_context(call_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
             "she_is_at": (hers.location or "") if hers and not hers.location_matched else "",
             "go_to": {"name": to.name, "address": to.address, "phone": to.phone} if to else None,
             "clinic_sounds": s.clinic_sounds, "small_sounds": s.small_sounds, "jokes": s.jokes,
-            "told_earlier": await _told_earlier(db, call) if called_back else []}
+            "told_earlier": await _told_earlier(db, call, fu) if called_back else []}
 
 
 @router.post("/calls/inbound", status_code=201)
