@@ -142,6 +142,8 @@ async def test_the_line_is_down_and_nothing_is_claimed(backend, tmp_path):
     ("Somebody dey wey fit carry you go?", "Nobody dey.", False),
     (ASK, "Ah, is it that bad?", None),
     ("Are you at home now?", "No.", None),  # that is no answer to the question
+    ("Oh, you have to go? No problem at all! If", "Yeah. Mhm.", None),  # 24 December, 18:43: she wanted to hang up, not to come
+    ("Do you have to go? Or can somebody take you to the clinic now?", "Yes, my neighbour can take me.", True),
 ])
 def test_what_her_answer_means(question, answer, expected):
     assert can_go([("said", question), ("heard", answer)]) is expected

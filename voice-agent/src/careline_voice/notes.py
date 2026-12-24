@@ -185,6 +185,8 @@ _ON_MY_WAY = _re(r"\b(i|we) (can|fit|will|go go|dey go|dey come|dey leave)\b|\b(
                  r"\b(husband|brother|sister|neighbou?r|somebody|someone) (will|can|is going to|go|fit) (take|bring|carry|drive)\b")
 
 
+# "Oh, you have to go?" - "Yeah." She wants to hang up. On 24 December, 18:43, the nurses read that she was coming, and nobody rang her husband.
+_OFF_THE_PHONE = _re(r"\b(have|has|need|want|got|must|dey|wan|ready)( to)? (go|leave|run|dash|come off)\b(?! (to|there|with|and see|for)\b)")
 _NO_PROBLEM = _re(r"\bno (problem|wahala|worries)\b[,.! ]*")
 
 
@@ -193,7 +195,7 @@ def can_go(talk: Sequence[tuple[str, str]]) -> bool | None:
     out = None
     for question, answer in _pairs(talk):
         answer = _NO_PROBLEM.sub("", answer)
-        if not answer or not _CAN_YOU_GO.search(question):
+        if not answer or not _CAN_YOU_GO.search(_OFF_THE_PHONE.sub("", question)):
             continue
         if _NO_WAY.search(answer) or _NO.search(answer):
             out = False
