@@ -22,8 +22,9 @@ export async function closedRing(portal: PhonePortal): Promise<ClosedRing> {
   if (iphone === "tab") return "add";
   if (!can()) return iphone ? "old" : "no";
   if (Notification.permission === "denied") return "blocked";
+  if (Notification.permission !== "granted") return "off"; // at once: on a slow network the next line takes seconds
   const sub = await (await navigator.serviceWorker.register("/sw.js")).pushManager.getSubscription();
-  if (Notification.permission !== "granted" || !sub) return "off";
+  if (!sub) return "off";
   await tell(portal, sub, false);
   return "on";
 }
