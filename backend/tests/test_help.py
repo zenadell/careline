@@ -457,6 +457,18 @@ async def test_she_hears_when_he_picks_up_and_what_he_says(nurse, voice):
     assert (await voice.post(f"{V}/{call}/family", json={"coming": True})).status_code == 409  # that is her own call
 
 
+async def test_he_said_yes_and_then_the_call_broke_off(nurse, voice):
+    """His yes stays. He is not rung again while he is on his way."""
+    pid, call, _ = await danger(nurse, voice, "Broken Line Mother")
+    await help_her(voice, call, can_go=False)
+    [his] = await family_call(nurse, pid)
+    await voice.post(f"{V}/{his['id']}/status", json={"status": "in_progress"})
+    await voice.post(f"{V}/{his['id']}/family", json={"coming": True})
+    await voice.post(f"{V}/{his['id']}/complete", json={"summary": "The call broke off.", "outcome": "failed"})
+    a = await alert_of(nurse, call)
+    assert a["family"] == "coming" and a["take_over_at"] is None
+
+
 async def test_his_call_raises_no_second_alert_for_the_same_emergency(nurse, voice):
     pid, call, _ = await danger(nurse, voice, "One Alert Mother")
     await help_her(voice, call, can_go=False)

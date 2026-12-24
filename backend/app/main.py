@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .api import admin, auth, clinic_phone, dev, family, hospital, mother, voice
 from .config import ROOT, get_settings
-from .services import reception, scheduler
+from .services import reception, scheduler, voice_line
 
 log = logging.getLogger("careline")
 MAX_BODY = 1_000_000  # 1 MB
@@ -34,7 +34,8 @@ async def lifespan(app: FastAPI):
     s = get_settings()
     tasks = []
     if s.scheduler_enabled:
-        tasks = [asyncio.create_task(scheduler.loop(s.scheduler_interval_seconds)), asyncio.create_task(reception.loop())]
+        tasks = [asyncio.create_task(scheduler.loop(s.scheduler_interval_seconds)), asyncio.create_task(reception.loop()),
+                 asyncio.create_task(voice_line.back_into_running_calls())]
     yield
     for task in tasks:
         task.cancel()

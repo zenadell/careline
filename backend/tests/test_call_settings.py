@@ -173,7 +173,7 @@ def livekit(monkeypatch):
     from app.config import get_settings
     for k, v in (("livekit_url", "wss://example.livekit.cloud"), ("livekit_api_key", "key"), ("livekit_api_secret", "s" * 40)):
         monkeypatch.setattr(get_settings(), k, v)
-    made, closed, came = [], [], []
+    made, closed, came, rooms = [], [], [], []
 
     class Rooms:
         async def create_room(self, r):
@@ -181,6 +181,9 @@ def livekit(monkeypatch):
 
         async def delete_room(self, r):
             closed.append(r.room)
+
+        async def list_rooms(self, _):
+            return api.ListRoomsResponse(rooms=[api.Room(name=n) for n in rooms])
 
     class Agents:
         async def list_dispatch(self, room):  # she is not there yet the first time we ask
@@ -198,7 +201,7 @@ def livekit(monkeypatch):
         await self.over.wait()
     monkeypatch.setattr(api, "LiveKitAPI", Api)
     monkeypatch.setattr(Line, "_stay", no_network)
-    yield SimpleNamespace(made=made, closed=closed, came=came, Agents=Agents)
+    yield SimpleNamespace(made=made, closed=closed, came=came, rooms=rooms, Agents=Agents)
     for line in list(voice_line._lines.values()):
         line.over.set()
 
@@ -235,6 +238,19 @@ async def test_a_slow_agent_does_not_keep_a_call_from_ringing(client, nurse, set
     assert (await her.get(M)).json() == {"ringing": False, "nurse": None}
     await owner_db.execute("UPDATE calls SET created_at = now() - interval '41 seconds' WHERE id = $1", uuid.UUID(key))
     assert (await her.get(M)).json() == {"ringing": True, "nurse": None}
+
+
+async def test_after_a_restart_the_backend_is_back_in_its_calls(client, nurse, settings, livekit):
+    """24 December, 18:56: restarted while Chinedu was on the phone. For the clinic, his call never ended."""
+    key, over = (await ring(nurse, "Restart Mother"))["call_id"], str(uuid.uuid4())
+    livekit.rooms += [f"careline-line-{key}", f"careline-web-{over}", "careline-wake-x", "careline-line-emergency-+234"]
+    await voice_line.back_into_running_calls()
+    assert list(voice_line._lines) == [f"careline-line-{key}"]
+    line = voice_line._lines[f"careline-line-{key}"]
+    assert (await ask(line, "POST", f"/api/voice/calls/{key}/status", {"status": "in_progress"}))[0] == 200  # the agent goes on as before
+    line.over.set()  # and once it has gone without a word, the clinic knows it
+    await asyncio.sleep(0.2)
+    assert (await nurse.get(f"{H}/calls/{key}")).json()["status"] == "failed"
 
 
 async def test_waking_her_up_before_a_demo(admin, livekit, monkeypatch):

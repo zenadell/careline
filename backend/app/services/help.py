@@ -192,7 +192,7 @@ async def family_answered(db: AsyncSession, call: Call, fu: FollowUp | None, com
     alert = await db.get(Alert, fu.alert_id, with_for_update=True) if fu and fu.alert_id else None
     if alert is None:
         return
-    if coming and alert.family == "coming":  # they said it during the call, and now it has ended
+    if coming is not False and alert.family == "coming":  # they said it during the call, and now it has ended, or broken off
         return
     alert.family = "coming" if coming else "cannot" if coming is False else "not_reached"
     await audit.record(db, f"help.family_{alert.family}", actor_type="service", actor_id=actor, hospital_id=alert.hospital_id,

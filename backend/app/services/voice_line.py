@@ -90,7 +90,7 @@ class Line:
         room, lost = rtc.Room(), asyncio.Event()
         room.on("disconnected", lambda *_: lost.set())
         room.on("participant_connected", lambda p: self.agent_here.set())
-        room.on("participant_disconnected", lambda p: self._agent_left(room))
+        room.on("participant_disconnected", lambda p: self._agent_left())
         token = (api.AccessToken(s.livekit_api_key, s.livekit_api_secret).with_identity(BACKEND)
                  .with_grants(api.VideoGrants(room_join=True, room=self.name, can_publish=False))
                  .with_ttl(timedelta(hours=1)).to_jwt())
@@ -99,6 +99,8 @@ class Line:
             room.local_participant.register_rpc_method(METHOD, self.answer)
             if room.remote_participants:
                 self.agent_here.set()
+            elif self.talking:
+                self._agent_left()  # while we were away ourselves
             waits = [asyncio.create_task(e.wait()) for e in (lost, self.over)]
             await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
             for w in waits:
@@ -106,7 +108,7 @@ class Line:
         finally:
             await room.disconnect()
 
-    def _agent_left(self, room) -> None:
+    def _agent_left(self) -> None:
         self.agent_here.clear()
 
         async def for_good() -> None:
@@ -162,6 +164,26 @@ def open_line(key: str, call_id: str = "") -> Line:
         _lines[name] = line = Line(name, call_id)
         in_background(line.run())
     return _lines[name]
+
+
+async def back_into_running_calls() -> None:
+    """This backend was started again, and there may be calls going on: their agents still have to tell what they hear and how it ended.
+    On 24 December, 18:56, Chinedu's call was left open like that. Of a call whose agent has gone too, the clinic is told that it broke off."""
+    from livekit import api
+
+    s = get_settings()
+    if not (s.livekit_url and s.livekit_api_key and s.livekit_api_secret):
+        return
+    try:
+        async with asyncio.timeout(20), api.LiveKitAPI(s.livekit_url, s.livekit_api_key, s.livekit_api_secret) as lk:
+            rooms = (await lk.room.list_rooms(api.ListRoomsRequest())).rooms
+    except Exception as e:
+        return log.warning("could not look for running calls: %s", e)
+    for room in rooms:
+        if (its := re.fullmatch(r"careline-line-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", room.name)) and room.name not in _lines:
+            line = open_line(its[1], its[1])
+            line.talking = True
+            log.info("back on the line of call %s", its[1])
 
 
 async def wake() -> float | None:
