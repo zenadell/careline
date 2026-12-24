@@ -34,7 +34,7 @@ async def look(lk, seen: set[str]) -> None:
 
 async def _on_duty() -> bool:
     s = get_settings()
-    if s.telephony != "livekit" or not (s.livekit_url and s.livekit_api_key and s.livekit_api_secret):
+    if s.telephony not in ("incoming", "livekit") or not (s.livekit_url and s.livekit_api_key and s.livekit_api_secret):
         return False
     async with transaction(TenantContext(scope="system")) as db:
         return (await call_settings.load(db)).agent_place == "server"

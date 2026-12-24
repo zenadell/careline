@@ -13,6 +13,7 @@ Works with any SIP provider LiveKit supports (Twilio, Plivo, Telnyx, ...). Reads
 
 Usage:  uv run careline-phone setup             calls are answered on LiveKit's server
         uv run careline-phone setup --here      calls are answered by the voice agent on this computer
+        uv run careline-phone setup --incoming   a number rented from LiveKit itself: it only receives calls and needs no provider
         uv run careline-phone status
 Run it again after changing the number or the place: it changes what is there.
 """
@@ -49,6 +50,29 @@ def _lk() -> api.LiveKitAPI:
     return api.LiveKitAPI(v["LIVEKIT_URL"], v["LIVEKIT_API_KEY"], v["LIVEKIT_API_SECRET"])
 
 
+async def _answer_with(lk: api.LiveKitAPI, trunk_ids: list[str], here: bool) -> tuple[str, str]:
+    """The rule: every call to the number gets its own room, and this agent in it."""
+    for old in (await lk.sip.list_dispatch_rule(api.ListSIPDispatchRuleRequest())).items:
+        if old.name == RULE_NAME:
+            await lk.sip.delete_dispatch_rule(api.DeleteSIPDispatchRuleRequest(sip_dispatch_rule_id=old.sip_dispatch_rule_id))
+    agent = api.RoomAgentDispatch(agent_name=AGENT_NAME) if here else \
+        api.RoomAgentDispatch(agent_name=SERVER, metadata=json.dumps({"phone": True}))
+    rule = await lk.sip.create_dispatch_rule(api.CreateSIPDispatchRuleRequest(
+        name=RULE_NAME, trunk_ids=trunk_ids,
+        rule=api.SIPDispatchRule(dispatch_rule_individual=api.SIPDispatchRuleIndividual(room_prefix=ROOMS)),
+        room_config=api.RoomConfiguration(agents=[agent])))
+    return rule.sip_dispatch_rule_id, agent.agent_name
+
+
+async def incoming(here: bool = False) -> None:
+    """A number rented from LiveKit has no trunk of ours. It is given the rule by its own id."""
+    async with _lk() as lk:
+        rule, agent = await _answer_with(lk, [], here)
+    print(f"calls will be answered by agent '{agent}'. Two things are left:\n"
+          f"1. lk number list, then: lk number update --id <the number's id> --sip-dispatch-rule-id {rule}\n"
+          "2. In the backend's settings: CARELINE_TELEPHONY=incoming and CARELINE_PHONE_NUMBER=<the number>")
+
+
 async def setup(here: bool = False) -> None:
     v = _need("CARELINE_PHONE_NUMBER", "SIP_TERMINATION_URI", "SIP_USERNAME", "SIP_PASSWORD")
     number = v["CARELINE_PHONE_NUMBER"].replace(" ", "")
@@ -77,16 +101,8 @@ async def setup(here: bool = False) -> None:
             await lk.sip.update_inbound_trunk_fields(inbound.sip_trunk_id, numbers=[number])
             print("updated inbound trunk")
 
-        rules = (await lk.sip.list_dispatch_rule(api.ListSIPDispatchRuleRequest())).items
-        for old in (r for r in rules if r.name == RULE_NAME):
-            await lk.sip.delete_dispatch_rule(api.DeleteSIPDispatchRuleRequest(sip_dispatch_rule_id=old.sip_dispatch_rule_id))
-        agent = api.RoomAgentDispatch(agent_name=AGENT_NAME) if here else \
-            api.RoomAgentDispatch(agent_name=SERVER, metadata=json.dumps({"phone": True}))
-        await lk.sip.create_dispatch_rule(api.CreateSIPDispatchRuleRequest(
-            name=RULE_NAME, trunk_ids=[inbound.sip_trunk_id],
-            rule=api.SIPDispatchRule(dispatch_rule_individual=api.SIPDispatchRuleIndividual(room_prefix=ROOMS)),
-            room_config=api.RoomConfiguration(agents=[agent])))
-        print(f"calls to {number} are answered by agent '{agent.agent_name}'")
+        _, agent = await _answer_with(lk, [inbound.sip_trunk_id], here)
+        print(f"calls to {number} are answered by agent '{agent}'")
 
     print("\nDone. Two things are left:\n"
           "1. In backend/.env, then restart the backend:\n"
@@ -110,8 +126,9 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Connect a phone number to CareLine via LiveKit SIP")
     p.add_argument("command", choices=["setup", "status"])
     p.add_argument("--here", action="store_true", help="the voice agent on this computer answers, not the one on LiveKit's server")
+    p.add_argument("--incoming", action="store_true", help="a number rented from LiveKit, which can only receive calls")
     a = p.parse_args()
-    asyncio.run(setup(a.here) if a.command == "setup" else status())
+    asyncio.run((incoming if a.incoming else setup)(a.here) if a.command == "setup" else status())
 
 
 if __name__ == "__main__":

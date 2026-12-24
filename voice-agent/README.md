@@ -145,7 +145,11 @@ CARELINE_TEST_CALL=checkin:p_amaka uv run python -m careline_voice.worker consol
 
 ## Real phone calls
 
-We use **Twilio Elastic SIP Trunking** with a US number for the hackathon (reliable, instant sign-up, tested
+**The free way, only for calls that come in.** Every LiveKit plan includes one US number; the free plan has 50 minutes a month of incoming
+calls. `lk number search --country-code US`, `lk number purchase --numbers +1…`, then `uv run careline-phone setup --incoming` and the two steps
+it prints. She rings the number from any phone, without internet, and CareLine answers. CareLine itself keeps ringing her on her own page.
+
+**Both ways, paid.** We use **Twilio Elastic SIP Trunking** with a US number for the hackathon (reliable, instant sign-up, tested
 by LiveKit; calls to Nigerian mobiles about $0.23/min). Any LiveKit-supported SIP provider works the same way.
 
 1. **Twilio** (console.twilio.com): upgrade the account (a trial plays a "trial account" message and can only

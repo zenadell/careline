@@ -9,6 +9,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from app.services import reception, voice_line
+from app.services.telephony import on_her_screen
 from app.services.case_report import NO_SUMMARY, UNFINISHED, to_do
 from app.services.voice_line import Line
 from tests.conftest import new_patient_body
@@ -123,12 +124,13 @@ async def test_a_call_that_ended_well_stays_as_it_is(nurse, voice, livekit):  # 
     assert (await nurse.get(f"{H}/calls/{call}")).json()["summary"] == "All fine."
 
 
-@pytest.mark.parametrize("telephony, place, on", [("simulated", "server", False), ("livekit", "computer", False), ("livekit", "server", True)])
+@pytest.mark.parametrize("telephony, place, on", [("simulated", "server", False), ("livekit", "computer", False), ("livekit", "server", True), ("incoming", "server", True)])
 async def test_reception_works_only_with_a_phone_line(settings, monkeypatch, livekit, telephony, place, on):  # noqa: F811
     from app.config import get_settings
     await settings(agent_place=place)
     monkeypatch.setattr(get_settings(), "telephony", telephony)
     assert await reception._on_duty() is on
+    assert on_her_screen("+2348031234567") is (telephony != "livekit")  # a number that only receives calls never rings anybody
 
 
 

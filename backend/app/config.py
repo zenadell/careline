@@ -54,7 +54,8 @@ class Settings(BaseSettings):
     login_lockout_minutes: int = 15
     otp_ttl_minutes: int = 10
 
-    # Telephony: "simulated" (no phone) or "livekit" (dispatches the voice agent).
+    # Telephony: "simulated" (no phone line: everybody is rung on their own CareLine page), "incoming" (people can ring the CareLine
+    # number, but CareLine still rings them on their page), or "livekit" (also rings real phones, over a SIP trunk).
     telephony: str = "simulated"
     livekit_url: str = ""
     livekit_api_key: str = ""
@@ -104,8 +105,8 @@ class Settings(BaseSettings):
                 bad.append("CARELINE_TEST_CONSOLE must be false")
             if self.call_log_dir:
                 bad.append("CARELINE_CALL_LOG_DIR must be empty (call logs are plain text)")
-            if self.telephony == "livekit" and not (self.livekit_url and self.livekit_api_key and self.livekit_api_secret):
-                bad.append("CARELINE_TELEPHONY=livekit needs CARELINE_LIVEKIT_URL, _API_KEY and _API_SECRET")
+            if self.telephony != "simulated" and not (self.livekit_url and self.livekit_api_key and self.livekit_api_secret):
+                bad.append(f"CARELINE_TELEPHONY={self.telephony} needs CARELINE_LIVEKIT_URL, _API_KEY and _API_SECRET")
             if bad:
                 raise ValueError("Refusing to start in production with unsafe settings: " + ", ".join(bad))
         return self
