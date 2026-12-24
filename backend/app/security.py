@@ -153,7 +153,8 @@ async def _load_session(request: Request, db: AsyncSession) -> tuple[Session, st
         sent = request.headers.get(CSRF_HEADER, "")
         if not sent or not constant_time_equals(sent, csrf_for(token)):
             raise HTTPException(403, "Missing or invalid CSRF token")
-    sess.last_seen_at = t
+    if not request.url.path.endswith("/hospital/phone"):  # an open page asks this by itself: that is not somebody at work
+        sess.last_seen_at = t
     return sess, token
 
 

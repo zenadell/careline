@@ -316,7 +316,9 @@ async def get_patient(patient_id: uuid.UUID, request: Request, p: Principal = De
 
     timeline = [{"at": pt.created_at, "kind": "registered", "text": "Registered at the facility"}]
     timeline += [{"at": c.recorded_at, "kind": "consent", "text": f"Consent {c.consent_type}: {'granted' if c.granted else 'withdrawn/declined'} ({c.method})"} for c in consents]
-    timeline += [{"at": c.created_at, "kind": "call", "text": f"{c.call_type} call ({c.direction}): {c.status}", "call_id": str(c.id)} for c in calls]
+    nurses = dict((await db.execute(select(User.id, User.full_name).where(User.id.in_({c.nurse_id for c in calls if c.nurse_id})))).all())
+    timeline += [{"at": c.created_at, "kind": "call", "call_id": str(c.id), "text": f"{c.call_type} call ({c.direction}): {c.status}" if not c.nurse_id else
+                  f"{nurses[c.nurse_id].split(' (')[0]} {'spoke with her' if c.started_at else 'called her: ' + c.status}"} for c in calls]
     timeline += [{"at": a.created_at, "kind": "alert", "text": f"{a.severity.upper()} alert: {'; '.join(a.explanation)}", "alert_id": str(a.id)} for a in alerts]
     timeline += [{"at": a.resolved_at, "kind": "resolution", "text": f"Alert resolved: {a.resolution_action}", "alert_id": str(a.id)} for a in alerts if a.resolved_at]
     timeline.sort(key=lambda e: e["at"], reverse=True)
@@ -460,10 +462,11 @@ def _followup_row(f: FollowUp, name: str | None = None, number: str | None = Non
             "assigned_to": str(f.assigned_to) if f.assigned_to else None}
 
 
-def _call_row(c: Call, name: str | None = None) -> dict:
+def _call_row(c: Call, name: str | None = None, nurse: str | None = None) -> dict:
     return {"id": str(c.id), "patient_id": str(c.patient_id) if c.patient_id else None, "patient_name": name,
             "direction": c.direction, "call_type": c.call_type, "status": c.status, "provider": c.provider,
-            "outcome": c.outcome, "created_at": c.created_at, "started_at": c.started_at, "ended_at": c.ended_at,
+            "outcome": c.outcome, "nurse": nurse, "rings_clinic": c.status == "ringing" and c.rings_clinic_until is not None,
+            "created_at": c.created_at, "started_at": c.started_at, "ended_at": c.ended_at,
             "language": c.language, "duration_seconds": max(0, round((c.ended_at - c.started_at).total_seconds()))
             if c.started_at and c.ended_at else None}
 
@@ -522,10 +525,10 @@ async def call_now(patient_id: uuid.UUID, request: Request, p: Principal = Depen
     # transaction, or from a background task that runs before that transaction ends, deadlocks.
     async with transaction(TenantContext(hospital_id=p.hospital_id)) as db:
         busy = (await db.execute(select(Call.id).where(
-            Call.patient_id == patient_id, Call.call_type == "checkin", Call.status.in_(("ringing", "in_progress")),
+            Call.patient_id == patient_id, Call.call_type.in_(("checkin", "nurse")), Call.status.in_(("ringing", "in_progress")),
             Call.created_at > datetime.now(timezone.utc) - timedelta(minutes=5)).limit(1))).first()
         if busy:
-            raise HTTPException(409, "CareLine is already calling this patient. See the Calls page.")
+            raise HTTPException(409, "This patient is being called already. See the Calls page.")
         fu, pt = await _schedule(db, p, request, patient_id, datetime.now(timezone.utc), "Call now (staff request)")
         row = _followup_row(fu, pt.full_name, pt.hospital_number)
     await scheduler.run_once()
@@ -550,9 +553,10 @@ async def cancel_follow_up(follow_up_id: uuid.UUID, request: Request,
 @router.get("/calls")
 async def list_calls(response: Response, limit: int = Query(200, ge=1, le=200), offset: int = Query(0, ge=0),
                      p: Principal = Depends(require("calls:read")), db: AsyncSession = Depends(get_db)):
-    stmt = (select(Call, Patient.full_name).outerjoin(Patient, Patient.id == Call.patient_id)
+    stmt = (select(Call, Patient.full_name, User.full_name).outerjoin(Patient, Patient.id == Call.patient_id)
+            .outerjoin(User, User.id == Call.nurse_id)
             .order_by(Call.created_at.desc(), Call.id))
-    return [_call_row(c, n) for c, n in await _page(db, response, stmt, limit, offset)]
+    return [_call_row(*r) for r in await _page(db, response, stmt, limit, offset)]
 
 
 @router.get("/calls/{call_id}")
@@ -566,11 +570,12 @@ async def get_call(call_id: uuid.UUID, request: Request, p: Principal = Depends(
     assessments = (await db.execute(select(Assessment).where(Assessment.call_id == call.id)
                                     .order_by(Assessment.created_at))).scalars().all()
     patient = await db.get(Patient, call.patient_id) if call.patient_id else None
+    nurse = await db.get(User, call.nurse_id) if call.nurse_id else None
     await _audit(db, p, request, "call.viewed", "call", call.id)
-    waking_up = call.status == "ringing" and call.provider == "simulated" and \
+    waking_up = call.status == "ringing" and not nurse and call.direction == "outbound" and call.provider == "simulated" and \
         not voice_line.may_ring(call, (await call_settings.load(db)).agent_place)
     return {
-        **_call_row(call, patient.full_name if patient else None), "getting_ready": waking_up,
+        **_call_row(call, patient.full_name if patient else None, nurse.full_name if nurse else None), "getting_ready": waking_up,
         "caller_phone": call.caller_phone, "language": call.language, "summary": call.summary,
         "transcript": json.loads(call.transcript) if call.transcript else [],
         "location": call.location, "location_matched": call.location_matched,
@@ -791,7 +796,7 @@ async def facility_reports(days: int = Query(30, ge=1, le=366), p: Principal = D
 
 def _settings_row(h: Hospital) -> dict:
     return {"name": h.name, "checkin_time": visits.hhmm(h.checkin_time), "languages": h.languages,
-            "sms_escalation": h.sms_escalation, "voice": h.voice, "phone": h.phone, "address": h.address,
+            "sms_escalation": h.sms_escalation, "voice": h.voice, "answers": h.answers, "phone": h.phone, "address": h.address,
             "latitude": h.latitude, "longitude": h.longitude}
 
 

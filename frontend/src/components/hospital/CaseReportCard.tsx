@@ -15,7 +15,7 @@ const h3 = "font-label text-label-lg text-on-surface";
 const box = "p-3 rounded-xl bg-surface-subtle border border-outline-variant flex flex-col gap-1";
 
 /** Everything CareLine found out about her on a call, what it did, and what the nurse does next. */
-export function CaseReportCard({ report: r, title = "What CareLine Found Out", openCall = false }: { report: CaseReport; title?: string; openCall?: boolean }) {
+export function CaseReportCard({ report: r, title = "What CareLine Found Out", badge, openCall = false }: { report: CaseReport; title?: string; badge?: string; openCall?: boolean }) {
   const look = LOOK[r.level];
   return (
     <article className="cl-card p-5 flex flex-col gap-5" aria-label={title}>
@@ -26,7 +26,7 @@ export function CaseReportCard({ report: r, title = "What CareLine Found Out", o
 
       <div className={`p-4 rounded-xl border flex flex-col gap-2 ${look.box}`}>
         <span className={`self-start inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-label-sm font-label ${look.badge}`}>
-          <Icon name={look.icon} size={14} /> {look.label}
+          <Icon name={look.icon} size={14} /> {badge ?? look.label}
         </span>
         <p className="font-headline text-headline-md text-on-surface">{r.title}</p>
         {r.why.map((w) => (

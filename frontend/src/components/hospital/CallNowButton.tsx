@@ -31,10 +31,10 @@ export function CallNowButton({ patientId }: { patientId: string }) {
             setBusy(false);
           }
         }}
-        className={button.primary}
+        className={button.secondary}
       >
         <Icon name="phone_forwarded" size={18} />
-        {busy ? "Starting call…" : "Call now"}
+        {busy ? "Starting call…" : "Let the AI call"}
       </button>
       {node}
     </>

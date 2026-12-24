@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { Icon } from "@/components/ui/Icon";
 import { Pill } from "@/components/ui/Pill";
 import { CaseReportCard } from "@/components/hospital/CaseReportCard";
+import { CallHerButton } from "@/components/hospital/CallHerButton";
 import { CallNowButton } from "@/components/hospital/CallNowButton";
 import { PhoneAccess } from "@/components/hospital/PhoneAccess";
 import { AssignWorker } from "@/components/hospital/AssignWorker";
@@ -31,6 +32,7 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
   const [p, me, staff] = await Promise.all([getPatient(id), getCurrentUser(), listAssignableStaff()]);
   if (!p) notFound();
   const canCall = me.permissions.includes("followups:write") && p.status.tone !== "neutral" && !!p.consentFlags?.automated_calls;
+  const canTalk = me.permissions.includes("alerts:act") && p.status.tone !== "neutral";
   const initials = p.name.split(" ").map((n) => n[0]).slice(0, 2).join("");
   const card = "cl-card p-5 flex flex-col gap-gutter-md";
   const lbl = "font-label text-label-sm text-text-secondary";
@@ -69,7 +71,12 @@ export default async function PatientProfilePage({ params }: PageProps<"/patient
             <div className={lbl}>Consent Status</div>
             <div className={`text-body-md font-semibold ${p.consent.includes("Recorded") ? "text-on-success-container" : "text-on-warning-container"}`}>{p.consent}</div>
           </div>
-          {canCall && <CallNowButton patientId={p.id} />}
+          {(canTalk || canCall) && (
+            <div className="flex flex-wrap gap-2">
+              {canTalk && <CallHerButton patientId={p.id} name={p.name} />}
+              {canCall && <CallNowButton patientId={p.id} />}
+            </div>
+          )}
         </div>
       </section>
 

@@ -6,7 +6,7 @@ export const instant = false;
 
 export const metadata = { title: "CareLine call in progress" };
 
-export default async function ActiveCallPage() {
-  const h = await getMotherHome();
-  return <ActiveCall hospital={h.hospital} />;
+export default async function ActiveCallPage({ searchParams }: PageProps<"/mother/call/active">) {
+  const [h, sp] = await Promise.all([getMotherHome(), searchParams]);
+  return <ActiveCall hospital={h.hospital} kind={sp.by === "nurse" ? "nurse" : "checkin"} />;
 }

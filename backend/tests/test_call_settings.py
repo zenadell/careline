@@ -214,10 +214,10 @@ async def test_she_is_sent_ahead_while_the_phone_rings(client, nurse, settings, 
     assert room.agents[0].agent_name == "careline-server"
     assert sent == {"call_id": key, "web": True, "line": f"careline-line-{key}"}  # no name, phone number or health data
 
-    assert (await her.get(M)).json() == {"ringing": False}  # the agent is still waking up
+    assert (await her.get(M)).json() == {"ringing": False, "nurse": None}  # the agent is still waking up
     assert (await nurse.get(f"{H}/calls/{key}")).json()["getting_ready"] is True  # and the clinic sees why
     await ask(voice_line._lines[f"careline-line-{key}"], "GET", f"/api/voice/calls/{key}/context")
-    assert (await her.get(M)).json() == {"ringing": True}
+    assert (await her.get(M)).json() == {"ringing": True, "nurse": None}
     assert (await nurse.get(f"{H}/calls/{key}")).json()["getting_ready"] is False
 
     claims = _claims((await her.post(f"{M}/answer")).json()["token"])
@@ -232,9 +232,9 @@ async def test_a_slow_agent_does_not_keep_a_call_from_ringing(client, nurse, set
     M, phone = "/api/v1/mother/call", "+2348033330099"
     await settings(agent_place="server")
     key, her = (await ring(nurse, "Slow Mother", phone=phone))["call_id"], await sign_in_mother(client, phone)
-    assert (await her.get(M)).json() == {"ringing": False}
+    assert (await her.get(M)).json() == {"ringing": False, "nurse": None}
     await owner_db.execute("UPDATE calls SET created_at = now() - interval '41 seconds' WHERE id = $1", uuid.UUID(key))
-    assert (await her.get(M)).json() == {"ringing": True}
+    assert (await her.get(M)).json() == {"ringing": True, "nurse": None}
 
 
 async def test_waking_her_up_before_a_demo(admin, livekit, monkeypatch):

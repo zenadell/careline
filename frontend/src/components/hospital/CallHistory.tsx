@@ -9,7 +9,7 @@ import { Pill, toneText } from "@/components/ui/Pill";
 import type { CallRecord } from "@/lib/types";
 
 /** `chosen`: a call was opened by hand. Then its report comes first and the list after it. */
-export function CallHistory({ calls, opened, openId, chosen = false, page = 1, pager }: { calls: CallRecord[]; opened: CallRecord | null; openId?: string; chosen?: boolean; page?: number; pager?: React.ReactNode }) {
+export function CallHistory({ calls, opened, openId, chosen = false, page = 1, pager, whoAnswers }: { whoAnswers?: React.ReactNode; calls: CallRecord[]; opened: CallRecord | null; openId?: string; chosen?: boolean; page?: number; pager?: React.ReactNode }) {
   const router = useRouter();
   const [selectedId, setSelectedId] = useState(openId);
   // Follow the URL when it changes without a click here (Back button, a link to another call).
@@ -102,7 +102,7 @@ export function CallHistory({ calls, opened, openId, chosen = false, page = 1, p
       {call && call.detailLoaded && !call.live && (
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start" aria-label={`Call with ${call.patientName}`}>
           <div className="lg:col-span-7 flex flex-col gap-5">
-            {call.report && <CaseReportCard report={call.report} title={call.report.callId === call.id ? undefined : `Why ${call.patientName.split(" ")[0]}’s Family Was Called`} openCall={call.report.callId !== call.id} />}
+            {call.report && <CaseReportCard report={call.report} badge={call.nurse && "Nurse call"} title={call.nurse ? "What the Nurse Wrote Down" : call.report.callId === call.id ? undefined : `Why ${call.patientName.split(" ")[0]}’s Family Was Called`} openCall={call.report.callId !== call.id} />}
           </div>
 
           <article className="lg:col-span-5 cl-card p-5 flex flex-col gap-gutter-md">
@@ -116,7 +116,7 @@ export function CallHistory({ calls, opened, openId, chosen = false, page = 1, p
               <span className="font-mono text-mono-sm px-2 py-1 rounded-full bg-surface-subtle text-on-surface">{call.duration}</span>
             </header>
             <div className="flex flex-col gap-3">
-              {call.transcript.length === 0 && <p className="text-body-md text-text-secondary">No transcript was recorded for this call.</p>}
+              {call.transcript.length === 0 && <p className="text-body-md text-text-secondary">{call.nurse ? "Calls between a nurse and a patient are not recorded." : "No transcript was recorded for this call."}</p>}
               {call.transcript.map((l, i) => l.speaker === "system" ? (
                 <p key={i} className="flex gap-2 px-3 text-body-sm text-text-secondary">
                   <Icon name="rule" size={16} className="mt-0.5 shrink-0 text-primary" />
@@ -142,7 +142,7 @@ export function CallHistory({ calls, opened, openId, chosen = false, page = 1, p
 
   return (
     <>
-      <PageHeader title="Calls & Conversation History" description="Review inbound & outbound voice interactions, AI-extracted symptoms, and clinician rule evaluations" />
+      <PageHeader title="Calls & Conversation History" description="Review inbound & outbound voice interactions, AI-extracted symptoms, and clinician rule evaluations" actions={whoAnswers} />
 
       {call?.live && (
         <section role="status" className="cl-card p-5 flex items-center gap-gutter-md">

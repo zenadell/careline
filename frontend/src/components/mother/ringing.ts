@@ -35,8 +35,32 @@ export function readyToRing(): () => void {
   };
 }
 
+/** What the one who calls hears until somebody picks up: a soft tone, one second on and three off. */
+export function ringback(): () => void {
+  sound ??= new AudioContext();
+  const ctx = sound;
+  const out = ctx.createGain();
+  out.gain.value = 0.05;
+  out.connect(ctx.destination);
+  const once = () => {
+    if (ctx.state !== "running") return;
+    const tone = ctx.createOscillator();
+    tone.frequency.value = 425;
+    tone.connect(out);
+    tone.start();
+    tone.stop(ctx.currentTime + 1);
+  };
+  void ctx.resume().catch(() => {});
+  once();
+  const stop = onTime(4000, once);
+  return () => {
+    stop();
+    out.disconnect();
+  };
+}
+
 /** Rings (two rings and a pause), shakes the phone and shows it on the tab, until it is stopped. `canBeHeard` tells if the browser lets it. */
-export function ring(canBeHeard: (yes: boolean) => void): () => void {
+export function ring(canBeHeard: (yes: boolean) => void, onTheTab = "CareLine is calling"): () => void {
   sound ??= new AudioContext();
   const ctx = sound;
   const out = ctx.createGain();
@@ -66,7 +90,7 @@ export function ring(canBeHeard: (yes: boolean) => void): () => void {
   let shown = false;
   const stopTitle = onTime(1000, () => {
     shown = !shown;
-    document.title = shown ? "📞 CareLine is calling" : title;
+    document.title = shown ? `📞 ${onTheTab}` : title;
   });
   const again = () => ctx.state === "running" && once();
   ctx.addEventListener("statechange", again); // they touched the page: now it can be heard

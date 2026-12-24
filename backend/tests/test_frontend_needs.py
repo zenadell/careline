@@ -380,14 +380,14 @@ async def test_the_clinic_calls_and_the_mother_answers(client, nurse, monkeypatc
     M, phone = "/api/v1/mother/call", "+2348033330077"
     pid = await register(nurse, full_name="Ringing Mother", phone=phone)
     her, someone_else = await sign_in_mother(client, phone), await sign_in_mother(client, HAUWA)
-    assert (await her.get(M)).json() == {"ringing": False}
+    assert (await her.get(M)).json() == {"ringing": False, "nurse": None}
     assert (await her.post(f"{M}/answer")).status_code == 409
 
     placed = await nurse.post(f"{H}/patients/{pid}/call-now")
     assert placed.status_code == 201
     assert (await nurse.post(f"{H}/patients/{pid}/call-now")).status_code == 409  # already ringing: no second call
-    assert (await her.get(M)).json() == {"ringing": True}
-    assert (await someone_else.get(M)).json() == {"ringing": False}
+    assert (await her.get(M)).json() == {"ringing": True, "nurse": None}
+    assert (await someone_else.get(M)).json() == {"ringing": False, "nurse": None}
     assert (await someone_else.post(f"{M}/answer")).status_code == 409
     call = next(c for c in (await nurse.get(f"{H}/calls")).json() if c["patient_id"] == pid)
     assert placed.json()["call_id"] == call["id"]
@@ -395,7 +395,7 @@ async def test_the_clinic_calls_and_the_mother_answers(client, nurse, monkeypatc
     assert claims["video"]["room"] == f"careline-web-{call['id']}" and "Ringing Mother" not in json.dumps(claims)
 
     assert (await her.post(f"{M}/decline")).status_code == 200
-    assert (await her.get(M)).json() == {"ringing": False}
+    assert (await her.get(M)).json() == {"ringing": False, "nurse": None}
     assert (await nurse.get(f"{H}/calls/{call['id']}")).json()["status"] == "no_answer"
 
 

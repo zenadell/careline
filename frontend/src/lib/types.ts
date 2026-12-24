@@ -177,6 +177,8 @@ export interface CaseReport {
 }
 
 export interface CallRecord {
+  /** The nurse who talked to her. Not set: it was the AI. */
+  nurse?: string;
   report?: CaseReport;
   id: string;
   patientId: string;

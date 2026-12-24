@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AlertNotes } from "@/components/hospital/AlertNotes";
+import { CallHerButton } from "@/components/hospital/CallHerButton";
 import { ToDo } from "@/components/hospital/CaseReportCard";
 import { KeepFresh } from "@/components/hospital/KeepFresh";
 import { Pill } from "@/components/ui/Pill";
@@ -50,9 +51,12 @@ export default async function AlertDetailPage({ params }: PageProps<"/alerts/[id
           <p className="text-body-md text-on-surface">{alert.source === "call" ? `Detected ${alert.detected} during an automated CareLine call.` : alert.source === "referral" ? `Sent to you ${alert.detected}: you are the hospital nearest to her. She is a patient of ${alert.fromFacility}.` : `Requested ${alert.detected} from her phone portal.`} {alert.worker === "Unassigned" ? "Not assigned to anybody yet." : `Assigned to ${alert.worker}.`}</p>
         </div>
         {alert.patientId && (
-          <Link href={`/patients/${alert.patientId}`} className={button.secondary}>
-            View Full Patient Profile
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            {me.permissions.includes("alerts:act") && <CallHerButton patientId={alert.patientId} name={alert.patientName} />}
+            <Link href={`/patients/${alert.patientId}`} className={button.secondary}>
+              View Full Patient Profile
+            </Link>
+          </div>
         )}
       </section>
 

@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { AppShell } from "@/components/dashboard/AppShell";
+import { ClinicPhone } from "@/components/hospital/ClinicPhone";
 import { ShellFallback } from "@/components/dashboard/ShellFallback";
 import { getCurrentUser, getFacilities, getOpenAlertCount } from "@/lib/api";
 import { greetingLagos, longDateLagos } from "@/lib/api/map";
@@ -22,6 +23,7 @@ async function Shell({ children }: { children: React.ReactNode }) {
       facilityId={user.facilityId}
     >
       {children}
+      {user.permissions.includes("alerts:act") && <ClinicPhone />}
     </AppShell>
   );
 }

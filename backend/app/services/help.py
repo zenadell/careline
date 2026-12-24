@@ -15,7 +15,7 @@ import json
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
@@ -36,6 +36,7 @@ from ..rules.pregnancy import gestational_weeks
 from . import audit, places, sms
 
 FAMILY_WAITS = timedelta(minutes=3)
+PRESSES_AGAIN = timedelta(minutes=5)
 FAMILY_AGAIN, FAMILY_TRIES = timedelta(minutes=2), 3
 
 
@@ -164,6 +165,24 @@ async def call_is_over(db: AsyncSession, call: Call, *, actor: str) -> None:
     if alert.can_go is None and not alert.take_over_at and (alert.family == "waiting" or not alert.family):
         await _ring_family(db, alert, call, await _family_call(db, alert))
     await _tell_the_other_hospital(db, alert, call, alert.go_to_id, actor=actor)
+
+
+async def nobody_spoke_to_her(db: AsyncSession, call: Call, *, actor: str) -> None:
+    """She asked for help, and hung up before anybody picked up, or the call broke off. A nurse has to ring her."""
+    if call.call_type != "emergency" or call.status not in ("no_answer", "failed") or not call.patient_id:
+        return
+    if (await db.execute(select(Alert.id).where(Alert.status != "resolved", or_(Alert.call_id == call.id, and_(
+            Alert.patient_id == call.patient_id, Alert.source == "callback_request", Alert.call_id.is_not(None),
+            Alert.created_at > _now() - PRESSES_AGAIN))).limit(1))).first():
+        return  # she pressed twice: the nurses have her on their list already. An older request must never hide a new call for help.
+    alert = Alert(hospital_id=call.hospital_id, patient_id=call.patient_id, call_id=call.id, source="callback_request", severity="amber",
+                  explanation=["She called for help, but the call broke off. Ring her now." if call.started_at else
+                               "She called for help and hung up before anybody picked up. Ring her now."])
+    db.add(alert)
+    await db.flush()
+    db.add(Notification(hospital_id=call.hospital_id, alert_id=alert.id, channel="dashboard", recipient="facility_staff", status="sent"))
+    await audit.record(db, "alert.missed_call", actor_type="service", actor_id=actor, hospital_id=call.hospital_id,
+                       entity_type="alert", entity_id=alert.id)
 
 
 # --- when her family has answered, or not -------------------------------------------------------------------------------

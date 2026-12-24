@@ -13,8 +13,14 @@ import { useCareLineCall } from "./useCareLineCall";
 const END = "w-14 h-14 rounded-full bg-critical text-on-critical text-xl flex items-center justify-center shadow-md transition-transform duration-surface-enter hover:scale-105";
 const BARS = [0.35, 0.65, 1, 0.7, 0.45, 0.85, 0.55, 0.3, 0.6, 0.9, 0.5];
 
-/** The three calls that can be taken in this app. */
+/** The calls that can be taken in this app. */
 const KINDS = {
+  nurse: {
+    join: () => answerCall("mother"),
+    label: "Your nurse is calling",
+    about: "",
+    ended: "The call has ended. You can ask your nurse for another call at any time.",
+  },
   checkin: {
     join: () => answerCall("mother"),
     label: "Automated healthcare check-in",
@@ -38,9 +44,10 @@ const KINDS = {
 /** `onEnd`: instead of going back to her home page. */
 export function ActiveCall({ hospital, kind = "checkin", onEnd }: { hospital: string; kind?: keyof typeof KINDS; onEnd?: () => void }) {
   const k = KINDS[kind];
-  const { state, error, lines, muted, toggleMute, hangUp } = useCareLineCall(k.join);
+  const { state, error, other, lines, muted, toggleMute, hangUp } = useCareLineCall(k.join);
   const talking = state === "talking";
   const over = state === "ended" || state === "error";
+  const nurse = other === "nurse" || kind === "nurse"; // a person, and not the AI
   const [seconds, setSeconds] = useState(0);
   const captions = useRef<HTMLDivElement>(null);
 
@@ -53,9 +60,12 @@ export function ActiveCall({ hospital, kind = "checkin", onEnd }: { hospital: st
     captions.current?.scrollTo({ top: captions.current.scrollHeight });
   }, [lines]);
   const clock = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-  const status = { connecting: "Connecting…", talking: "Connected", ended: "Call ended", error: "Not connected" }[state];
+  const status = { connecting: "Connecting…", ringing: "Ringing", talking: "Connected", ended: "Call ended", error: "Not connected" }[state];
   const message =
-    state === "error" ? error : state === "ended" ? k.ended : "Connecting you to CareLine. This takes a few seconds…";
+    state === "error" ? error
+    : state === "ended" ? (nurse ? KINDS.nurse.ended : k.ended)
+    : state === "ringing" ? `It is ringing at ${hospital}. Stay on the line: if no nurse picks up, CareLine talks to you.`
+    : nurse ? "Connecting you to your nurse…" : "Connecting you. This takes a few seconds…";
 
   const control = (label: string, icon: string, on: boolean, toggle: () => void) => (
     <button type="button" aria-pressed={on} onClick={toggle} className="flex flex-col items-center gap-1.5 p-2 rounded-[20px]">
@@ -76,7 +86,7 @@ export function ActiveCall({ hospital, kind = "checkin", onEnd }: { hospital: st
             <div className="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center">
               <LogoMark size={18} />
             </div>
-            <span className="font-headline text-headline-sm text-primary">CareLine Voice Assistant</span>
+            <span className="font-headline text-headline-sm text-primary">{nurse ? "CareLine" : "CareLine Voice Assistant"}</span>
           </div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface-card cl-soft-shadow text-on-surface" role="timer" aria-label="Call duration">
             <span className={`w-2 h-2 rounded-full ${talking ? "bg-success cl-heartbeat" : "bg-outline"}`} />
@@ -100,7 +110,7 @@ export function ActiveCall({ hospital, kind = "checkin", onEnd }: { hospital: st
             </div>
             {(over || lines.length === 0) && (
               <p role="status" className="min-h-14 flex items-center font-label text-label-lg text-dark-wine">
-                {talking ? "CareLine is about to speak…" : message}
+                {talking ? (nurse ? "Your nurse is on the line. Please speak." : "CareLine is about to speak…") : message}
               </p>
             )}
             {lines.length > 0 && (
@@ -117,9 +127,13 @@ export function ActiveCall({ hospital, kind = "checkin", onEnd }: { hospital: st
           <div className="p-gutter-md rounded-[24px] bg-surface-card cl-soft-shadow border border-outline-variant/60 text-left w-full flex gap-3">
             <i className="bi bi-shield-check text-primary text-xl" aria-hidden="true" />
             <div className="flex flex-col gap-1">
-              <div className="font-label text-label-md text-primary">{k.label}</div>
-              <p className="text-body-sm text-text-secondary">You are speaking with CareLine&apos;s AI assistant for {hospital}. {k.about}</p>
-              {talking && kind !== "family" && <ShareWhere askNow={kind === "help"} />}
+              <div className="font-label text-label-md text-primary">{nurse && talking ? "You are talking to a nurse" : k.label}</div>
+              <p className="text-body-sm text-text-secondary">
+                {nurse ? `This is a nurse from ${hospital}, not the AI assistant. This call is not recorded.`
+                  : state === "ringing" ? `${hospital} is being called for you. If you are in danger, keep this page open.`
+                  : `You are speaking with CareLine's AI assistant for ${hospital}. ${k.about}`}
+              </p>
+              {talking && kind !== "family" && !nurse && <ShareWhere askNow={kind === "help"} />}
             </div>
           </div>
         </Reveal>
@@ -138,11 +152,11 @@ export function ActiveCall({ hospital, kind = "checkin", onEnd }: { hospital: st
               {control(muted ? "Unmute" : "Mute", muted ? "mic-mute-fill" : "mic-fill", muted, () => void toggleMute())}
               <div className="flex flex-col items-center gap-1.5 p-2">
                 {onEnd ? (
-                  <button type="button" onClick={() => void hangUp()} aria-label="End call" className={END}>
+                  <button type="button" onClick={() => hangUp()} aria-label="End call" className={END}>
                     <i className="bi bi-telephone-x-fill" aria-hidden="true" />
                   </button>
                 ) : (
-                  <Link href="/mother" onClick={() => void hangUp()} aria-label="End call" className={END}>
+                  <Link href="/mother" onClick={() => hangUp()} aria-label="End call" className={END}>
                     <i className="bi bi-telephone-x-fill" aria-hidden="true" />
                   </Link>
                 )}

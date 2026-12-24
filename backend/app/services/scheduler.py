@@ -11,7 +11,7 @@ from sqlalchemy import select, text
 
 from ..db import TenantContext, transaction
 from ..models import Call, EmergencyContact, FollowUp, Patient
-from . import audit, call_settings, clinical, voice_line
+from . import audit, call_settings, clinical, nurse_calls, voice_line
 from .consent import latest_consent
 from .telephony import get_telephony
 
@@ -106,6 +106,7 @@ async def loop(interval: int) -> None:
         try:
             async with transaction(TenantContext(scope="system")) as db:
                 ring_minutes = (await call_settings.load(db)).ring_minutes
+            await nurse_calls.give_forgotten_to_ai()
             await decide_overdue()
             await close_unfinished(ring_minutes)
             await run_once()

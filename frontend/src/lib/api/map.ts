@@ -224,7 +224,7 @@ export function mapPatientDetail(d: BPatientDetail, facility: string, staffNames
       return {
         id: `${e.kind}-${i}`,
         kind: missed ? "missed" : TIMELINE_KIND[e.kind],
-        title: missed ? "Missed CareLine call" : TIMELINE_TITLE[e.kind],
+        title: / (spoke with|called) her\b/.test(e.text) && e.kind === "call" ? "Nurse call" : missed ? "Missed CareLine call" : TIMELINE_TITLE[e.kind],
         when: fmtDateTime(e.at),
         body: e.text.replace(/_/g, " "),
         alertId: e.alert_id,
@@ -424,7 +424,10 @@ const CALL_PURPOSE: Record<BCallRow["call_type"], string> = {
   checkin: "Routine check-in",
   family_alert: "Family alert",
   emergency: "Emergency call",
+  nurse: "Nurse called her",
 };
+
+const staffName = (name: string) => name.replace(/\s*\(.*\)$/, "");
 
 function duration(c: BCallRow) {
   const s = c.duration_seconds;
@@ -435,15 +438,20 @@ function duration(c: BCallRow) {
 /** What staff should do about a call that raised no alert. Only unanswered outbound calls are retried by the scheduler. */
 function callFollowUp(c: BCallRow): Labelled {
   if (c.status === "queued" || c.status === "ringing" || c.status === "in_progress") return { label: "Call not finished", tone: "neutral" };
+  if (c.nurse) return c.status === "no_answer" ? { label: "Try again later", tone: "warning" } : { label: "No action needed", tone: "neutral" };
   if (c.status === "no_answer" && c.direction === "outbound") return { label: "Up to 3 tries", tone: "neutral" };
   if (c.status === "no_answer" || c.status === "failed") return { label: "Call back", tone: "warning" };
   return { label: "No action needed", tone: "neutral" };
 }
 
-/** What is happening on an unfinished call. Staff never answer it: the patient or her family does. */
+/** What is happening on an unfinished call. */
 function liveCall(c: BCallRow & Partial<Pick<BCallDetail, "getting_ready">>): CallRecord["live"] {
   const family = c.call_type === "family_alert";
   const who = `${c.patient_name ?? "The caller"}${family ? "’s emergency contact" : ""}`;
+  if (c.rings_clinic) return { title: `${who} is calling you`, text: "Pick up with the green button in the corner of this page. If nobody does, CareLine’s AI takes the call." };
+  if (c.nurse && c.status === "in_progress") return { title: `${staffName(c.nurse)} is talking to ${who} now`, text: "This call is not recorded. A note can be written when it ends." };
+  if (c.nurse && c.status === "ringing") return { title: `${staffName(c.nurse)} is calling ${who}…`, text: "Waiting for her to pick up." };
+  if (c.status === "ringing" && c.direction === "inbound") return { title: `CareLine is picking up ${who}’s call…`, text: "You don’t need to do anything: the CareLine assistant does the talking." };
   if (c.status === "in_progress") return { title: `${who} is talking to CareLine now`, text: "The transcript, symptoms and any alert appear here when the call ends." };
   if (c.getting_ready) return { title: "Getting CareLine ready…", text: `${who}’s phone rings in a moment.` };
   if (c.status === "ringing" || c.status === "queued") return { title: `Calling ${who}…`, text: `Waiting for ${family ? "them" : "her"} to answer. You don’t need to do anything: the CareLine assistant does the talking.` };
@@ -459,7 +467,8 @@ export function mapCallRow(c: BCallRow, alertByCall: Map<string, BAlertRow>): Ca
     direction: c.direction === "outbound" ? "Outbound" : "Inbound",
     when: fmtDateTime(c.created_at),
     duration: duration(c),
-    purpose: CALL_PURPOSE[c.call_type] ?? humanize(c.call_type),
+    nurse: c.nurse ? staffName(c.nurse) : undefined,
+    purpose: `${CALL_PURPOSE[c.call_type] ?? humanize(c.call_type)}${c.nurse && c.direction === "inbound" ? " • a nurse picked up" : ""}`,
     outcome: CALL_OUTCOME[c.status] ?? { label: humanize(c.status), tone: "neutral" },
     completed: c.status === "completed",
     live: liveCall(c),
@@ -500,7 +509,7 @@ export function mapCallDetail(c: BCallDetail, alertByCall: Map<string, BAlertRow
     channel: `${row.channel} • ${languageLabel(c.language)}${c.location ? ` • Location: ${c.location}` : ""}`,
     report: mapReport(c.report),
     transcript: transcript.length ? transcript : words,
-    summary: c.summary || (c.status === "completed" ? "No summary recorded." : "The call did not connect."),
+    summary: c.summary || (c.nurse && c.started_at ? "No note was written." : c.status === "completed" ? "No summary recorded." : "The call did not connect."),
     symptoms: [
       ...[...reported].map((code): Labelled => ({ label: label(code), tone: level === "red" ? "critical" : "warning" })),
       ...[...denied].map((code): Labelled => ({ label: `${label(code)} — denied`, tone: "neutral" })),

@@ -79,7 +79,7 @@ export function CallSettingsView({ settings }: { settings: Settings }) {
         <CardHeader title="Every call" subtitle="For all facilities" />
         <Switch
           label="Call mothers automatically"
-          hint={s.automatic_calls ? "Each mother is called on her check-in days, at her facility's call time." : "Paused. Only “Call now” and family alerts after a danger sign still ring."}
+          hint={s.automatic_calls ? "Each mother is called on her check-in days, at her facility's call time." : "Paused. Only “Let the AI call” and family alerts after a danger sign still ring."}
           checked={s.automatic_calls}
           disabled={busy}
           onChange={(e) => save({ automatic_calls: e.target.checked }, e.target.checked ? "Automatic calls are on" : "Automatic calls are paused")}

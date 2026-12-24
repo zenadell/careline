@@ -91,6 +91,8 @@ class Hospital(Base):
                                             server_default='["pcm", "en", "yo", "ha", "ig"]')
     sms_escalation: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     voice: Mapped[str] = mapped_column(String(40), default="en-ke-podcaster-1", server_default="en-ke-podcaster-1")
+    # Who picks up when a patient calls. nurse: the nurses first, and the AI if nobody does. ai: the AI at once
+    answers: Mapped[str] = mapped_column(String(10), default="nurse", server_default="nurse")
 
 
 class CallSettings(Base):
@@ -270,7 +272,7 @@ class Call(Base):
     patient_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("patients.id", ondelete="SET NULL"), index=True)
     follow_up_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("follow_ups.id", ondelete="SET NULL"))
     direction: Mapped[str] = mapped_column(String(10))  # outbound|inbound
-    call_type: Mapped[str] = mapped_column(String(20))  # checkin|family_alert|emergency
+    call_type: Mapped[str] = mapped_column(String(20))  # checkin|family_alert|emergency|nurse (a nurse rings her)
     status: Mapped[str] = mapped_column(String(20), default="queued")
     # queued|ringing|in_progress|completed|no_answer|failed
     provider: Mapped[str] = mapped_column(String(20), default="simulated")
@@ -282,6 +284,8 @@ class Call(Base):
     location_matched: Mapped[bool | None] = mapped_column(Boolean)
     gps: Mapped[str | None] = mapped_column(EncryptedText("calls.gps"))  # JSON, only if she shared it from her own phone
     outcome: Mapped[str] = mapped_column(String(30), default="")
+    nurse_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))  # a nurse talks to her, not the AI
+    rings_clinic_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # then the AI takes the call
     # A danger sign is recorded and she is being asked more about it. Whatever happens to the call, it is decided by then.
     decide_by: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

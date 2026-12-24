@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import Alert, Assessment, Call, EmergencyContact, FollowUp, Hospital, Patient, Pregnancy, SymptomObservation
+from ..models import Alert, Assessment, Call, EmergencyContact, FollowUp, Hospital, Patient, Pregnancy, SymptomObservation, User
 from ..rules.engine import CONFIDENCE_THRESHOLD, SYMPTOM_CODES, WHY
 from . import clinical
 from . import help as getting_help
@@ -29,6 +29,7 @@ FROM_WEEK_20 = "the baby's movements"
 # What the voice agent sends when a call broke off: the same symptoms again, as a list of codes. The report has them in good English.
 UNFINISHED = "The call ended before the assistant wrote a summary."
 NO_SUMMARY = "The call ended before CareLine could sum it up. What she said is below, in her own words."
+NO_NOTE = "No note was written. Calls between a nurse and a patient are not recorded."
 STILL_BUSY = timedelta(minutes=15)  # after an alert: by then the call and the calls to her family are over
 FIRST_CHECK = {**dict.fromkeys(["pre_eclampsia_headache_vision", "pre_eclampsia_headache_swelling", "pre_eclampsia_vision_swelling"],
                                "Measure her blood pressure as soon as she arrives."),
@@ -167,11 +168,16 @@ async def of_call(db: AsyncSession, call: Call) -> dict:
     phone = patient.phone if patient else about.caller_phone or ""
     steps = to_do(alert, level=level, said=said, rules=rules, her=_first_name(patient.full_name) if patient else "the caller", phone=phone,
                   contact=contact, to=to, not_asked=not_asked)
-    if level == "none" and about.status in ("no_answer", "failed", "completed"):
+    nurse = (await db.get(User, about.nurse_id)).full_name.split(" (")[0] if about.nurse_id else ""
+    title = _title(level, about, rules, said)
+    if nurse:  # the AI was not on this call
+        steps = []
+        title = f"{nurse} spoke with her" if about.started_at else "She did not pick up"
+    elif level == "none" and about.status in ("no_answer", "failed", "completed"):
         steps = [f"Her health was not checked. Call {_first_name(patient.full_name) if patient else 'them'} back{f' on {phone}' if phone else ''}."]
     return {
-        "call_id": str(about.id), "at": about.created_at, "level": level, "title": _title(level, about, rules, said),
-        "summary": NO_SUMMARY if UNFINISHED in (about.summary or "") else about.summary or "", "why": list(dict.fromkeys(WHY[r] for r in rules if r in WHY)), "rules": last.explanation if last else [],
+        "call_id": str(about.id), "at": about.created_at, "level": level, "title": title,
+        "summary": NO_NOTE if nurse and about.ended_at and about.started_at and not about.summary else NO_SUMMARY if UNFINISHED in (about.summary or "") else about.summary or "", "why": list(dict.fromkeys(WHY[r] for r in rules if r in WHY)), "rules": last.explanation if last else [],
         "rule_ids": rules, "rules_version": last.rules_version if last else "",
         "said": said_rows(said), "denied": [SYMPTOM_CODES.get(code, code) for code, s in said.items() if not s.present and code != "other"],
         "not_asked": not_asked, "to_do": steps,
@@ -185,5 +191,5 @@ async def of_call(db: AsyncSession, call: Call) -> dict:
 
 async def latest(db: AsyncSession, calls: list[Call]) -> dict | None:
     """For her page: the last call on which she really spoke with CareLine. `calls` has the newest first."""
-    spoke = next((c for c in calls if c.call_type != "family_alert" and c.started_at and (c.summary or c.status in ("completed", "in_progress"))), None)
+    spoke = next((c for c in calls if c.call_type != "family_alert" and not c.nurse_id and c.started_at and (c.summary or c.status in ("completed", "in_progress"))), None)
     return await of_call(db, spoke) if spoke else None

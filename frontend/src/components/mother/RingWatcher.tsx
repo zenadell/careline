@@ -17,8 +17,8 @@ export function RingWatcher() {
     let live = true;
     const check = async () => {
       try {
-        const { ringing } = await ringingCall("mother");
-        if (live && ringing !== onCallScreen) router.push(ringing ? "/mother/call/incoming" : "/mother");
+        const { ringing, nurse } = await ringingCall("mother");
+        if (live && ringing !== onCallScreen) router.push(!ringing ? "/mother" : nurse ? "/mother/call/incoming?by=nurse" : "/mother/call/incoming");
       } catch {
         /* offline or signed out: try again on the next tick */
       }

@@ -4,6 +4,7 @@ Used while telephony is 'simulated' (no phone line). With a real line, the patie
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -19,6 +20,11 @@ from ..models import Call
 from . import call_settings, clinical, voice_line
 
 log = logging.getLogger("careline.webcall")
+HER, NURSE = "web-caller", "clinic-nurse"  # who is who in the room. HER is also her family, on their own call
+
+
+def room_of(key: object) -> str:
+    return f"careline-web-{key}"
 
 
 def _room_config(place: str, key: str, metadata: dict):
@@ -39,16 +45,53 @@ def _room_config(place: str, key: str, metadata: dict):
 
 def join_pass(place: str, key: str, metadata: dict) -> dict:
     """A short-lived pass for one call. If the voice agent is not in the room yet, it is sent there when the browser joins."""
+    return _pass(key, HER, _room_config(place, key, metadata))
+
+
+def talk_pass(key: str, who: str) -> dict:
+    """The same, for a call between a nurse and a patient: no voice agent is sent."""
+    return _pass(key, who, dict(empty_timeout=60, departure_timeout=20, max_participants=3))
+
+
+def _pass(key: str, who: str, config: dict) -> dict:
     from livekit import api
 
-    config, room, s = _room_config(place, key, metadata), f"careline-web-{key}", get_settings()
+    s = get_settings()
+    if not (s.livekit_url and s.livekit_api_key and s.livekit_api_secret):
+        raise HTTPException(503, "Internet calls need the CARELINE_LIVEKIT_* values in backend/.env")
     token = (api.AccessToken(s.livekit_api_key, s.livekit_api_secret)
-             .with_identity("web-caller").with_ttl(timedelta(minutes=15))
-             .with_grants(api.VideoGrants(room_join=True, room=room, can_subscribe=True, can_publish_data=False,
+             .with_identity(who).with_ttl(timedelta(minutes=15))
+             .with_grants(api.VideoGrants(room_join=True, room=room_of(key), can_subscribe=True, can_publish_data=False,
                                           can_publish=True, can_publish_sources=["microphone"]))
              .with_room_config(api.RoomConfiguration(**config))
              .to_jwt())
     return {"url": s.livekit_url, "token": token}
+
+
+async def send_agent(place: str, key: str, metadata: dict) -> None:
+    """She is in the room already, and no nurse picked up."""
+    from livekit import api
+
+    [agent] = _room_config(place, key, metadata)["agents"]
+    s = get_settings()
+    async with api.LiveKitAPI(s.livekit_url, s.livekit_api_key, s.livekit_api_secret) as lk:
+        await lk.agent_dispatch.create_dispatch(api.CreateAgentDispatchRequest(
+            agent_name=agent.agent_name, room=room_of(key), metadata=agent.metadata))
+
+
+async def who_is_in(key: str) -> set[str] | None:
+    """None: LiveKit could not be asked just now."""
+    from livekit import api
+
+    s = get_settings()
+    try:
+        async with asyncio.timeout(8), api.LiveKitAPI(s.livekit_url, s.livekit_api_key, s.livekit_api_secret) as lk:
+            return {p.identity for p in (await lk.room.list_participants(api.ListParticipantsRequest(room=room_of(key)))).participants}
+    except api.TwirpError as e:
+        return set() if e.code == "not_found" else None  # nobody has come yet, or everybody has left
+    except Exception as e:
+        log.info("could not look into call %s: %s", key, e)
+        return None
 
 
 async def answer_pass(db: AsyncSession, call: Call) -> dict:
@@ -66,7 +109,7 @@ async def send_ahead(call_id: uuid.UUID) -> None:
     try:
         config = _room_config("server", key, {"call_id": key, "web": True})
         async with api.LiveKitAPI(s.livekit_url, s.livekit_api_key, s.livekit_api_secret) as lk:
-            await lk.room.create_room(api.CreateRoomRequest(name=f"careline-web-{key}", **config))
+            await lk.room.create_room(api.CreateRoomRequest(name=room_of(key), **config))
     except Exception as e:  # she can still answer: the agent is then sent when she does
         log.warning("could not send the voice agent ahead for call %s: %s", call_id, e)
 

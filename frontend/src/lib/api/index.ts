@@ -330,6 +330,9 @@ export async function getReports(range: string): Promise<ReportsData> {
   return all[range] ?? all["30d"];
 }
 
+/** Who picks up when a patient calls. */
+export const whoAnswers = async () => (await hospital<BSettings>("/hospital/settings")).answers;
+
 export async function listStaff(): Promise<{ staff: StaffMember[]; roles: { code: string; label: string }[]; settings: FacilitySettings }> {
   const [rows, s] = await Promise.all([rawStaff(), hospital<BSettings>("/hospital/settings")]);
   return {
@@ -394,6 +397,9 @@ export async function getMotherHome(): Promise<MotherHome> {
   };
 }
 
+/** The nurse who is ringing her right now, by name. */
+export const whoRingsHer = async () => (await backendGet<{ nurse: string | null }>("/mother/call", { portal: "mother" })).nurse?.replace(/\s*\(.*\)$/, "") ?? null;
+
 /** General week-by-week information. Static content kept in the frontend (not patient data). */
 export async function getBabyWeeks(): Promise<BabyWeek[]> {
   return babyWeeks;
@@ -403,7 +409,7 @@ export async function getMotherHistory(): Promise<MotherHistoryItem[]> {
   const { rec } = await motherRecord();
   return (rec?.calls ?? []).map((c, i) => {
     const missed = c.status === "no_answer" || c.status === "failed";
-    const notified = !missed && /nurse|health worker|go to|clinic will/i.test(c.summary);
+    const notified = !missed && !c.by_nurse && /nurse|health worker|go to|clinic will/i.test(c.summary);
     return {
       id: `call-${i}`,
       kind: missed ? "missed" : notified ? "notified" : c.status === "completed" ? "completed" : "reminder",
@@ -415,7 +421,7 @@ export async function getMotherHistory(): Promise<MotherHistoryItem[]> {
             ? { label: "Completed", tone: "success" }
             : { label: "In progress", tone: "info" },
       when: fmtDateTime(c.date),
-      title: c.type === "emergency" ? "Emergency call" : "CareLine check-in call",
+      title: c.type === "emergency" ? "Your call for help" : c.type === "nurse" ? "Call from your nurse" : "CareLine check-in call",
       body: c.summary,
     };
   });

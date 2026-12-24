@@ -4,12 +4,17 @@ import { RemoteAudioTrack, Room, RoomEvent, setLogLevel } from "livekit-client";
 import { useEffect, useRef, useState } from "react";
 import type { CallPass } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
+import { ringback } from "./ringing";
 import { steadySound } from "./steadySound";
 
 // The library logs every normal hang-up as an error. Real problems are shown to her on the screen instead.
 setLogLevel("silent");
 
-export type CallState = "connecting" | "talking" | "ended" | "error";
+/** ringing: she, or the nurse, is on the line already and waits until somebody picks up. */
+export type CallState = "connecting" | "ringing" | "talking" | "ended" | "error";
+/** Who is at the other end: her, a nurse of her clinic, or CareLine's AI. The backend gives them these names. */
+export type Other = "her" | "nurse" | "ai";
+const OTHERS: Record<string, Other> = { "web-caller": "her", "clinic-nurse": "nurse" };
 export interface CallLine {
   id: string;
   mine: boolean;
@@ -17,13 +22,15 @@ export interface CallLine {
 }
 
 /**
- * Connects this browser's microphone and speaker to the CareLine assistant.
+ * Connects this browser's microphone and speaker to a call: with the CareLine assistant, or between a nurse and a patient.
  * `join` answers the ringing call, or starts one, and returns the pass for it. It must stay the same function.
  */
 export function useCareLineCall(join: () => Promise<CallPass>) {
   const room = useRef<Room | null>(null);
+  const finish = useRef(() => {});
   const [state, setState] = useState<CallState>("connecting");
   const [error, setError] = useState("");
+  const [other, setOther] = useState<Other | null>(null);
   const [lines, setLines] = useState<CallLine[]>([]);
   const [muted, setMuted] = useState(false);
 
@@ -32,28 +39,35 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
     let noAgent: ReturnType<typeof setTimeout> | undefined;
     const sounds: HTMLMediaElement[] = [];
     const steady = steadySound();
+    let quiet = () => {}; // stops the ringing she hears while she waits
     const r = new Room();
     room.current = r;
     const stop = (next: CallState, message = "") => {
       if (!live) return;
       live = false;
       clearTimeout(noAgent);
+      quiet();
       steady.stop();
       setError(message);
       setState(next);
       void r.disconnect();
     };
 
-    r.on(RoomEvent.TrackSubscribed, (track) => {
+    finish.current = () => stop("ended"); // also while it is still connecting
+
+    r.on(RoomEvent.TrackSubscribed, (track, _, from) => {
       if (!(track instanceof RemoteAudioTrack)) return;
       steady.add(track);
       const el = track.attach();
       sounds.push(el);
       document.body.append(el);
       clearTimeout(noAgent);
-      if (live) setState("talking");
+      quiet();
+      if (!live) return;
+      setOther(OTHERS[from.identity] ?? "ai");
+      setState("talking");
     });
-    r.on(RoomEvent.ParticipantDisconnected, () => stop("ended")); // the assistant said goodbye
+    r.on(RoomEvent.ParticipantDisconnected, () => stop("ended")); // they hung up, or the assistant said goodbye
     r.on(RoomEvent.Disconnected, () => stop("ended"));
     // Live captions: each spoken line grows as the words arrive.
     r.registerTextStreamHandler("lk.transcription", async (reader, from) => {
@@ -86,9 +100,13 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
         if (!live) return;
         await r.connect(pass.url, pass.token);
         await r.localParticipant.setMicrophoneEnabled(true);
+        if (sounds.length || !live) return;
+        if (pass.rings_for) {
+          setState("ringing");
+          quiet = ringback();
+        }
         // On LiveKit's server the assistant may first have to wake up.
-        noAgent = setTimeout(() => stop("error", "CareLine did not join the call. The voice agent may not be running."), 35000);
-        if (sounds.length) clearTimeout(noAgent);
+        noAgent = setTimeout(() => stop("error", "CareLine did not join the call. The voice agent may not be running."), ((pass.rings_for ?? 0) + 35) * 1000);
       } catch (e) {
         stop("error", errorMessage(e));
       }
@@ -99,6 +117,7 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
       live = false;
       clearTimeout(t);
       clearTimeout(noAgent);
+      quiet();
       steady.stop();
       sounds.forEach((el) => el.remove());
       void r.disconnect();
@@ -108,12 +127,13 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
   return {
     state,
     error,
+    other,
     lines,
     muted,
     toggleMute: async () => {
       await room.current?.localParticipant.setMicrophoneEnabled(muted);
       setMuted(!muted);
     },
-    hangUp: () => room.current?.disconnect(),
+    hangUp: () => finish.current(),
   };
 }

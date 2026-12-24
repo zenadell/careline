@@ -250,6 +250,7 @@ async def complete_call(db: AsyncSession, call: Call, *, summary: str, transcrip
         await getting_help.family_answered(db, call, fu, family_coming, actor=actor)
     else:
         await getting_help.call_is_over(db, call, actor=actor)
+        await getting_help.nobody_spoke_to_her(db, call, actor=actor)
     await _her_phone_rang(db, call)
     await audit.record(db, "call.completed", actor_type="service", actor_id=actor, hospital_id=call.hospital_id,
                        entity_type="call", entity_id=call.id, details={"outcome": call.status})

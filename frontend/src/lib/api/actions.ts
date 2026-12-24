@@ -3,7 +3,7 @@
  * Every request goes through the /api proxy with the CSRF header (client-http.ts).
  */
 import type { FollowUp, NewFollowUpInput, NewPatientInput } from "../types";
-import type { BAlertNote, BAlertRow, BAppointment, BCallDetail, BFollowUp, BHelp, BLanguage, BLastFamilyCall, BLoginResult, BRole, BSettings, BVoice } from "./backend";
+import type { BAlertNote, BAlertRow, BAppointment, BCallDetail, BFollowUp, BHelp, BLanguage, BLastFamilyCall, BLoginResult, BRinging, BRole, BSettings, BVoice, BWhoAnswers } from "./backend";
 import type { AdminCallSettings } from "./admin";
 import { call } from "./client-http";
 import { mapAppointment, mapFollowUp } from "./map";
@@ -58,10 +58,23 @@ export const phoneLogout = (portal: PhonePortal) => call<{ ok: true }>("POST", `
 export interface CallPass {
   url: string;
   token: string;
+  /** Seconds it may ring at the other end first. */
+  rings_for?: number;
 }
-export const ringingCall = (portal: PhonePortal) => call<{ ringing: boolean; about?: string | null; last?: BLastFamilyCall | null }>("GET", `/${portal}/call`);
+export const ringingCall = (portal: PhonePortal) => call<{ ringing: boolean; nurse?: string | null; about?: string | null; last?: BLastFamilyCall | null }>("GET", `/${portal}/call`);
 export const answerCall = (portal: PhonePortal) => call<CallPass>("POST", `/${portal}/call/answer`);
 export const declineCall = (portal: PhonePortal) => call<{ ok: true }>("POST", `/${portal}/call/decline`);
+
+/* ---------- The clinic's own phone ---------- */
+
+export const callsAtTheClinic = (canTalk: boolean) => call<{ ringing: BRinging[] }>("GET", `/hospital/phone?can_talk=${canTalk}`);
+export const pickUp = (callId: string) => call<CallPass>("POST", `/hospital/phone/${callId}/answer`);
+export const letAiAnswer = (callId: string) => call<{ ok: boolean }>("POST", `/hospital/phone/${callId}/let-ai`);
+export const ringPatient = (patientId: string) => call<CallPass & { call_id: string }>("POST", "/hospital/phone/call", { patient_id: patientId });
+/** Also asked when she has hung up: `talked` tells whether she had picked up. */
+export const nurseHangsUp = (callId: string) => call<{ talked: boolean }>("POST", `/hospital/phone/${callId}/hang-up`);
+export const saveCallNote = (callId: string, text: string) => call<{ ok: true }>("POST", `/hospital/phone/${callId}/note`, { text });
+export const setWhoAnswers = (answers: BWhoAnswers) => call<{ answers: BWhoAnswers }>("POST", "/hospital/phone/who-answers", { answers });
 
 /* ---------- She needs help now ---------- */
 

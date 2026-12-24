@@ -195,10 +195,10 @@ def close(call: Call) -> None:
     """She did not pick up, or declined: the agent stops waiting for her."""
     if line := _lines.get(f"careline-line-{call.id}"):
         line.over.set()
-        in_background(_end_room(f"careline-web-{call.id}"))
+        in_background(end_room(f"careline-web-{call.id}"))
 
 
-async def _end_room(name: str) -> None:
+async def end_room(name: str) -> None:
     from livekit import api
 
     s = get_settings()

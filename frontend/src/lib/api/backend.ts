@@ -156,7 +156,12 @@ export interface BCallRow {
   patient_id: string | null;
   patient_name: string | null;
   direction: "outbound" | "inbound";
-  call_type: "checkin" | "family_alert" | "emergency";
+  /** nurse: a nurse rings her. An emergency call can be picked up by a nurse or by the AI. */
+  call_type: "checkin" | "family_alert" | "emergency" | "nurse";
+  /** Who of the staff talks to her. Null: the AI does. */
+  nurse: string | null;
+  /** It rings at the clinic now. If nobody picks up, the AI does. */
+  rings_clinic: boolean;
   status: "queued" | "ringing" | "in_progress" | "completed" | "no_answer" | "failed";
   provider: string;
   outcome: string | null;
@@ -234,7 +239,20 @@ export interface BAppointment {
   reminder_status: "queued" | "sent" | "failed" | "none";
 }
 
+/** A patient who calls, and whose call rings at the clinic now. */
+export interface BRinging {
+  call_id: string;
+  patient_id: string;
+  name: string;
+  weeks: number | null;
+  danger: boolean;
+  seconds_left: number;
+}
+
+export type BWhoAnswers = "nurse" | "ai";
+
 export interface BSettings {
+  answers: BWhoAnswers;
   name: string;
   checkin_time: string;
   languages: BLanguage[];
@@ -311,7 +329,7 @@ export interface BMotherMe {
     next_call_at: string | null;
     pregnancies: { edd: string; days: number | null; status: string; delivery_date: string | null; weeks: number | null; trimester: 1 | 2 | 3 | null }[];
     upcoming_appointments: { date: string; time: string | null; kind: "anc" | "pnc"; contact_number: number }[];
-    calls: { date: string; type: string; status: string; summary: string }[];
+    calls: { date: string; type: string; status: string; summary: string; by_nurse: boolean }[];
   }[];
   emergency_guidance: string[];
   /** The CareLine number, or null when no phone line is set up yet. */

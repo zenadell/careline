@@ -30,7 +30,7 @@ export function HelpNow() {
     return (
       <div className="flex flex-col gap-2">
         {button}
-        <p className="text-body-sm text-text-secondary text-center">CareLine answers at once, day or night, and finds you the nearest hospital.</p>
+        <p className="text-body-sm text-text-secondary text-center">Your nurse or CareLine answers, day or night, and helps you to get to a hospital.</p>
       </div>
     );
   }

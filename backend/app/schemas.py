@@ -204,6 +204,18 @@ class AppointmentUpdateIn(Strict):
         return self
 
 
+class WhoAnswersIn(Strict):
+    answers: Literal["nurse", "ai"]
+
+
+class CallHerIn(Strict):
+    patient_id: uuid.UUID
+
+
+class CallNoteIn(Strict):
+    text: str = Field(min_length=1, max_length=2000)
+
+
 class FacilitySettingsIn(Strict):
     """The facility's name is not here: the platform approved it, so staff cannot change it."""
     checkin_time: str | None = Field(default=None, pattern=_HHMM)

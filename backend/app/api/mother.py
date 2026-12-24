@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
 from ..crypto import mask_phone
-from ..db import TenantContext, apply_context, get_db
+from ..db import TenantContext, apply_context, at_hospital, get_db
 from ..models import (
     Alert,
     Appointment,
@@ -26,11 +26,12 @@ from ..models import (
     Patient,
     Pregnancy,
     Session,
+    User,
 )
 from ..rules.pregnancy import gestational_weeks
 from ..schemas import CallbackRequestIn, MotherProfileIn, OtpRequestIn, OtpVerifyIn, PhonePositionIn
 from ..security import Principal, clear_session_cookies, client_ip, limiter, mother
-from ..services import audit, call_settings, sign_in, webcall
+from ..services import audit, call_settings, nurse_calls, sign_in, webcall
 from ..services import help as getting_help
 from ..services.appointments import LAGOS, hhmm
 from ..services.clinical import patient_facing_summary
@@ -67,18 +68,38 @@ async def logout(response: Response, p: Principal = Depends(mother), db: AsyncSe
 
 @router.get("/call")
 async def ringing_call(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
-    """Family alerts ring someone else's phone, so they never show here."""
-    return {"ringing": await webcall.may_ring_now(db, await webcall.ringing(db, "checkin"))}
+    """Family alerts ring someone else's phone, so they never show here. `nurse`: she rings herself, it is not the AI."""
+    if call := await nurse_calls.ringing_her(db):
+        async with at_hospital(db, call.hospital_id):
+            return {"ringing": True, "nurse": (await db.get(User, call.nurse_id)).full_name}
+    return {"ringing": await webcall.may_ring_now(db, await webcall.ringing(db, "checkin")), "nurse": None}
+
+
+async def _nurse_ringing(db: AsyncSession) -> Call | None:
+    """Locked: the nurse may hang up in the same moment."""
+    if (call := await nurse_calls.ringing_her(db)) is None:
+        return None
+    await apply_context(db, TenantContext(hospital_id=call.hospital_id, scope="service"))
+    call = await db.get(Call, call.id, with_for_update=True, populate_existing=True)
+    if call.status != "ringing":
+        raise HTTPException(409, "This call is no longer ringing")
+    return call
 
 
 @router.post("/call/answer")
 async def answer_call(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+    if call := await _nurse_ringing(db):
+        nurse_calls.picked_up(call)
+        return webcall.talk_pass(str(call.id), webcall.HER)
     return await webcall.answer(db, "checkin")
 
 
 @router.post("/call/decline")
 async def decline_call(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
-    """CareLine tries again later."""
+    """CareLine tries again later. A nurse sees at once that she cannot talk now."""
+    if call := await _nurse_ringing(db):
+        await nurse_calls.over(db, call, actor=p.actor_id)
+        return {"ok": True}
     await webcall.decline(db, "checkin", p.actor_id)
     return {"ok": True}
 
@@ -87,7 +108,7 @@ async def decline_call(p: Principal = Depends(mother), db: AsyncSession = Depend
 
 @router.post("/call/help")
 async def call_for_help(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
-    """The emergency line, from her own app: no waiting and no number to dial."""
+    """The emergency line, from her own app: no number to dial. Her clinic or the AI picks up, as the clinic has chosen."""
     limiter.check(f"help:{p.mother_index}", 12, 600)
     pt = await _active_record(db)
     await apply_context(db, TenantContext(hospital_id=pt.hospital_id, scope="service"))
@@ -97,6 +118,8 @@ async def call_for_help(p: Principal = Depends(mother), db: AsyncSession = Depen
     await db.flush()
     await audit.record(db, "call.inbound", actor_type="mother", actor_id=p.session_id, hospital_id=pt.hospital_id,
                        entity_type="call", entity_id=call.id, details={"from": "app"})
+    if nurse_calls.rings_at_clinic(await db.get(Hospital, pt.hospital_id)):
+        return await nurse_calls.ring_clinic(db, call)
     return webcall.join_pass((await call_settings.load(db)).agent_place, str(call.id),
                              {"call_id": str(call.id), "call_type": "emergency", "web": True})
 
@@ -105,7 +128,7 @@ async def call_for_help(p: Principal = Depends(mother), db: AsyncSession = Depen
 async def phone_position(body: PhonePositionIn, p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
     """Where her phone is, for the call she is on, so that the nearest hospital can be found. Only if she allowed it."""
     call = (await db.execute(select(Call).where(
-        Call.status.in_(("ringing", "in_progress")), Call.call_type.in_(("checkin", "emergency")),
+        Call.status.in_(("ringing", "in_progress")), Call.call_type != "family_alert",
         Call.created_at > datetime.now(timezone.utc) - timedelta(hours=1)).order_by(Call.created_at.desc()).limit(1))).scalar_one_or_none()
     if call is None:
         raise HTTPException(409, "You are not on a call")
@@ -174,8 +197,9 @@ async def me(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db))
                 continue
             last = (await db.execute(select(Assessment.level).where(Assessment.call_id == c.id)
                                      .order_by(Assessment.created_at.desc()).limit(1))).scalar_one_or_none()
-            call_rows.append({"date": c.created_at, "type": c.call_type, "status": c.status,
-                              "summary": patient_facing_summary(last, h.name) if c.status == "completed" else
+            call_rows.append({"date": c.created_at, "type": c.call_type, "status": c.status, "by_nurse": c.nurse_id is not None,
+                              "summary": f"You spoke with a nurse from {h.name}." if c.nurse_id and c.started_at else
+                              patient_facing_summary(last, h.name) if c.status == "completed" else
                               "Missed call. The clinic may try again." if c.status in ("no_answer", "failed") else
                               "Call in progress."})
         out.append({
@@ -220,7 +244,7 @@ async def callback_request(request: Request, body: CallbackRequestIn | None = No
     elif reason:
         alert.request_reason = "\n".join(x for x in (alert.request_reason, reason) if x)[-2000:]
     return {"ok": True, "expected_within_minutes": CALLBACK_MINUTES,
-            "message": "If you have a danger sign, do not wait for this call. Press \"I need help now\": CareLine answers at once."}
+            "message": "If you have a danger sign, do not wait for this call. Press \"I need help now\": your clinic or CareLine picks up."}
 
 
 @router.get("/profile")
