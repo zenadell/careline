@@ -23,18 +23,18 @@ KIND = "family_alert"
 
 
 @router.post("/otp/request", status_code=202)
-async def request_code(body: OtpRequestIn, request: Request, db: AsyncSession = Depends(get_db)):
+async def request_code(body: OtpRequestIn, request: Request, db: AsyncSession = Depends(get_db, scope="function")):
     return await sign_in.ask(db, request, "family", body.phone)
 
 
 @router.post("/otp/verify")
-async def verify_code(body: OtpVerifyIn, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+async def verify_code(body: OtpVerifyIn, request: Request, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
     await sign_in.check(db, request, response, "family", body.phone, body.code)
     return {"ok": True}
 
 
 @router.post("/logout")
-async def logout(response: Response, p: Principal = Depends(family), db: AsyncSession = Depends(get_db)):
+async def logout(response: Response, p: Principal = Depends(family), db: AsyncSession = Depends(get_db, scope="function")):
     (await db.get(Session, p.session_id)).revoked_at = datetime.now(timezone.utc)
     clear_session_cookies(response, portal="family")
     return {"ok": True}
@@ -46,7 +46,7 @@ async def _first_name(db: AsyncSession, contact: EmergencyContact) -> str:
 
 
 @router.get("/me")
-async def me(p: Principal = Depends(family), db: AsyncSession = Depends(get_db)):
+async def me(p: Principal = Depends(family), db: AsyncSession = Depends(get_db, scope="function")):
     contacts = (await db.execute(select(EmergencyContact))).scalars().all()  # RLS: only the ones with this number
     if not contacts:
         raise HTTPException(404, "You are not the emergency contact of anybody")
@@ -75,7 +75,7 @@ async def _last_call(db: AsyncSession) -> dict | None:
 
 
 @router.get("/call")
-async def ringing_call(p: Principal = Depends(family), db: AsyncSession = Depends(get_db)):
+async def ringing_call(p: Principal = Depends(family), db: AsyncSession = Depends(get_db, scope="function")):
     call = await webcall.ringing(db, KIND)
     if not await webcall.may_ring_now(db, call):
         return {"ringing": False, "about": None, "last": await _last_call(db)}
@@ -84,12 +84,12 @@ async def ringing_call(p: Principal = Depends(family), db: AsyncSession = Depend
 
 
 @router.post("/call/answer")
-async def answer_call(p: Principal = Depends(family), db: AsyncSession = Depends(get_db)):
+async def answer_call(p: Principal = Depends(family), db: AsyncSession = Depends(get_db, scope="function")):
     return await webcall.answer(db, KIND)
 
 
 @router.post("/call/decline")
-async def decline_call(p: Principal = Depends(family), db: AsyncSession = Depends(get_db)):
+async def decline_call(p: Principal = Depends(family), db: AsyncSession = Depends(get_db, scope="function")):
     """They cannot talk now. Her clinic is told at once that nobody has been reached."""
     await webcall.decline(db, KIND, p.actor_id)
     return {"ok": True}

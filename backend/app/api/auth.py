@@ -57,7 +57,7 @@ async def _record_failure(email: str, user_id: uuid.UUID | None, ip: str, reason
 
 
 @router.post("/auth/login")
-async def login(body: LoginIn, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+async def login(body: LoginIn, request: Request, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
     ip = client_ip(request)
     limiter.check(f"login-ip:{ip}", 10, 60)
     limiter.check(f"login-email:{body.email.lower()}", 10, 900)
@@ -101,7 +101,7 @@ async def login(body: LoginIn, request: Request, response: Response, db: AsyncSe
 
 
 @router.post("/auth/mfa/setup")
-async def mfa_setup(p: Principal = Depends(session_principal), db: AsyncSession = Depends(get_db)):
+async def mfa_setup(p: Principal = Depends(session_principal), db: AsyncSession = Depends(get_db, scope="function")):
     """Start MFA enrolment: returns a TOTP secret to add to an authenticator app."""
     user = await db.get(User, p.user_id)
     if user is None or user.mfa_enabled:
@@ -114,7 +114,7 @@ async def mfa_setup(p: Principal = Depends(session_principal), db: AsyncSession 
 
 @router.post("/auth/mfa/enable")
 async def mfa_enable(body: CodeIn, request: Request, p: Principal = Depends(session_principal),
-                     db: AsyncSession = Depends(get_db)):
+                     db: AsyncSession = Depends(get_db, scope="function")):
     limiter.check(f"mfa:{p.session_id}", 5, 300)
     user = await db.get(User, p.user_id)
     if user is None or user.mfa_enabled or not user.mfa_secret:
@@ -130,7 +130,7 @@ async def mfa_enable(body: CodeIn, request: Request, p: Principal = Depends(sess
 
 @router.post("/auth/mfa/verify")
 async def mfa_verify(body: CodeIn, request: Request, p: Principal = Depends(session_principal),
-                     db: AsyncSession = Depends(get_db)):
+                     db: AsyncSession = Depends(get_db, scope="function")):
     limiter.check(f"mfa:{p.session_id}", 5, 300)
     user = await db.get(User, p.user_id)
     if user is None or not user.mfa_enabled or not pyotp.TOTP(user.mfa_secret).verify(body.code, valid_window=1):
@@ -142,7 +142,7 @@ async def mfa_verify(body: CodeIn, request: Request, p: Principal = Depends(sess
 
 
 @router.post("/auth/logout")
-async def logout(response: Response, p: Principal = Depends(session_principal), db: AsyncSession = Depends(get_db)):
+async def logout(response: Response, p: Principal = Depends(session_principal), db: AsyncSession = Depends(get_db, scope="function")):
     sess = await db.get(Session, p.session_id)
     sess.revoked_at = now()
     clear_session_cookies(response)
@@ -150,7 +150,7 @@ async def logout(response: Response, p: Principal = Depends(session_principal), 
 
 
 @router.get("/auth/me")
-async def me(p: Principal = Depends(session_principal), db: AsyncSession = Depends(get_db)):
+async def me(p: Principal = Depends(session_principal), db: AsyncSession = Depends(get_db, scope="function")):
     out = {"portal": p.portal, "mfa_verified": p.mfa_verified}
     if p.user_id:
         user = await db.get(User, p.user_id)
@@ -167,7 +167,7 @@ async def me(p: Principal = Depends(session_principal), db: AsyncSession = Depen
 
 @router.post("/auth/password")
 async def change_password(body: PasswordChangeIn, request: Request, p: Principal = Depends(session_principal),
-                          db: AsyncSession = Depends(get_db)):
+                          db: AsyncSession = Depends(get_db, scope="function")):
     if not p.mfa_verified:
         raise HTTPException(401, "MFA verification required")
     user = await db.get(User, p.user_id)
@@ -187,7 +187,7 @@ def _slugify(name: str) -> str:
 
 
 @router.post("/hospitals/register", status_code=201)
-async def register_hospital(body: HospitalRegisterIn, request: Request, db: AsyncSession = Depends(get_db)):
+async def register_hospital(body: HospitalRegisterIn, request: Request, db: AsyncSession = Depends(get_db, scope="function")):
     """A facility applies to join. It stays 'pending' until a platform admin approves it."""
     ip = client_ip(request)
     limiter.check(f"register:{ip}", 5, 3600)

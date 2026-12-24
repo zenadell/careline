@@ -47,18 +47,18 @@ EMERGENCY_GUIDANCE = [
 
 
 @router.post("/otp/request", status_code=202)
-async def request_otp(body: OtpRequestIn, request: Request, db: AsyncSession = Depends(get_db)):
+async def request_otp(body: OtpRequestIn, request: Request, db: AsyncSession = Depends(get_db, scope="function")):
     return await sign_in.ask(db, request, "mother", body.phone)
 
 
 @router.post("/otp/verify")
-async def verify_otp(body: OtpVerifyIn, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+async def verify_otp(body: OtpVerifyIn, request: Request, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
     await sign_in.check(db, request, response, "mother", body.phone, body.code)
     return {"ok": True}
 
 
 @router.post("/logout")
-async def logout(response: Response, p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+async def logout(response: Response, p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, scope="function")):
     (await db.get(Session, p.session_id)).revoked_at = datetime.now(timezone.utc)
     clear_session_cookies(response, portal="mother")
     return {"ok": True}
@@ -67,7 +67,7 @@ async def logout(response: Response, p: Principal = Depends(mother), db: AsyncSe
 # --- her call, answered in the app --------------------------------------------------------
 
 @router.get("/call")
-async def ringing_call(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+async def ringing_call(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, scope="function")):
     """Family alerts ring someone else's phone, so they never show here. `nurse`: she rings herself, it is not the AI."""
     if call := await nurse_calls.ringing_her(db):
         async with at_hospital(db, call.hospital_id):
@@ -87,7 +87,7 @@ async def _nurse_ringing(db: AsyncSession) -> Call | None:
 
 
 @router.post("/call/answer")
-async def answer_call(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+async def answer_call(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, scope="function")):
     if call := await _nurse_ringing(db):
         nurse_calls.picked_up(call)
         return webcall.talk_pass(str(call.id), webcall.HER)
@@ -95,7 +95,7 @@ async def answer_call(p: Principal = Depends(mother), db: AsyncSession = Depends
 
 
 @router.post("/call/decline")
-async def decline_call(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+async def decline_call(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, scope="function")):
     """CareLine tries again later. A nurse sees at once that she cannot talk now."""
     if call := await _nurse_ringing(db):
         await nurse_calls.over(db, call, actor=p.actor_id)
@@ -107,7 +107,7 @@ async def decline_call(p: Principal = Depends(mother), db: AsyncSession = Depend
 # --- she needs help now -------------------------------------------------------------------
 
 @router.post("/call/help")
-async def call_for_help(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+async def call_for_help(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, scope="function")):
     """The emergency line, from her own app: no number to dial. Her clinic or the AI picks up, as the clinic has chosen."""
     limiter.check(f"help:{p.mother_index}", 12, 600)
     pt = await _active_record(db)
@@ -125,7 +125,7 @@ async def call_for_help(p: Principal = Depends(mother), db: AsyncSession = Depen
 
 
 @router.post("/call/where")
-async def phone_position(body: PhonePositionIn, p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+async def phone_position(body: PhonePositionIn, p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, scope="function")):
     """Where her phone is, for the call she is on, so that the nearest hospital can be found. Only if she allowed it."""
     call = (await db.execute(select(Call).where(
         Call.status.in_(("ringing", "in_progress")), Call.call_type != "family_alert",
@@ -139,7 +139,7 @@ async def phone_position(body: PhonePositionIn, p: Principal = Depends(mother), 
 
 
 @router.get("/help")
-async def help_on_the_way(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+async def help_on_the_way(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, scope="function")):
     """What CareLine is doing for her after a danger sign, until her clinic has closed the case."""
     pt = next(iter(await _her_records(db)), None)
     if pt is None:
@@ -174,7 +174,7 @@ async def _active_record(db: AsyncSession) -> Patient:
 
 
 @router.get("/me")
-async def me(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+async def me(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, scope="function")):
     today = datetime.now(LAGOS).date()
     patients = await _her_records(db)
     out = []
@@ -221,7 +221,7 @@ async def me(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db))
 
 @router.post("/callback-request", status_code=201)
 async def callback_request(request: Request, body: CallbackRequestIn | None = None, p: Principal = Depends(mother),
-                           db: AsyncSession = Depends(get_db)):
+                           db: AsyncSession = Depends(get_db, scope="function")):
     """Raises an amber alert, so the request sits in the same queue staff already watch."""
     limiter.check(f"callback:{p.mother_index}", 5, 3600)
     pt = await _active_record(db)
@@ -248,7 +248,7 @@ async def callback_request(request: Request, body: CallbackRequestIn | None = No
 
 
 @router.get("/profile")
-async def profile(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db)):
+async def profile(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, scope="function")):
     pt = next(iter(await _her_records(db)), None)
     if pt is None:
         raise HTTPException(404, "No record found for this phone number")
@@ -262,7 +262,7 @@ async def profile(p: Principal = Depends(mother), db: AsyncSession = Depends(get
 
 @router.patch("/profile")
 async def update_profile(body: MotherProfileIn, request: Request, p: Principal = Depends(mother),
-                         db: AsyncSession = Depends(get_db)):
+                         db: AsyncSession = Depends(get_db, scope="function")):
     records = await _her_records(db)
     changed = 0
     for pt in records:

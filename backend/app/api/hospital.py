@@ -101,7 +101,7 @@ async def _page(db: AsyncSession, response: Response, stmt, limit: int, offset: 
 # --- dashboard --------------------------------------------------------------------------
 
 @router.get("/dashboard")
-async def dashboard(p: Principal = Depends(require("patients:read")), db: AsyncSession = Depends(get_db)):
+async def dashboard(p: Principal = Depends(require("patients:read")), db: AsyncSession = Depends(get_db, scope="function")):
     hospital = await db.get(Hospital, p.hospital_id)
     start = datetime.combine(_today(), time(0, tzinfo=LAGOS))
 
@@ -127,7 +127,7 @@ async def dashboard(p: Principal = Depends(require("patients:read")), db: AsyncS
 # --- staff ---------------------------------------------------------------------------------
 
 @router.get("/staff")
-async def list_staff(p: Principal = Depends(hospital_user), db: AsyncSession = Depends(get_db)):
+async def list_staff(p: Principal = Depends(hospital_user), db: AsyncSession = Depends(get_db, scope="function")):
     rows = (await db.execute(select(Membership, User).join(User, User.id == Membership.user_id)
                              .where(Membership.hospital_id == p.hospital_id).order_by(User.full_name))).all()
     return [{"user_id": str(u.id), "full_name": u.full_name, "email": u.email if p.can("staff:manage") else None,
@@ -136,7 +136,7 @@ async def list_staff(p: Principal = Depends(hospital_user), db: AsyncSession = D
 
 @router.post("/staff", status_code=201)
 async def add_staff(body: StaffIn, request: Request, p: Principal = Depends(require("staff:manage")),
-                    db: AsyncSession = Depends(get_db)):
+                    db: AsyncSession = Depends(get_db, scope="function")):
     user = (await db.execute(select(User).where(func.lower(User.email) == body.email.lower()))).scalar_one_or_none()
     temp_password = None
     if user is None:
@@ -160,7 +160,7 @@ async def add_staff(body: StaffIn, request: Request, p: Principal = Depends(requ
 
 @router.patch("/staff/{user_id}")
 async def update_staff(user_id: uuid.UUID, body: StaffUpdateIn, request: Request,
-                       p: Principal = Depends(require("staff:manage")), db: AsyncSession = Depends(get_db)):
+                       p: Principal = Depends(require("staff:manage")), db: AsyncSession = Depends(get_db, scope="function")):
     if user_id == p.user_id:
         raise HTTPException(400, "You cannot change your own role or access")
     m = (await db.execute(select(Membership).where(Membership.user_id == user_id))).scalar_one_or_none()
@@ -176,7 +176,7 @@ async def update_staff(user_id: uuid.UUID, body: StaffUpdateIn, request: Request
 
 @router.post("/staff/{user_id}/reset-password")
 async def reset_staff_password(user_id: uuid.UUID, request: Request, p: Principal = Depends(require("staff:manage")),
-                               db: AsyncSession = Depends(get_db)):
+                               db: AsyncSession = Depends(get_db, scope="function")):
     if user_id == p.user_id:
         raise HTTPException(400, "Change your own password from the sign-in page")
     if (await db.execute(select(Membership.id).where(Membership.user_id == user_id))).first() is None:
@@ -214,7 +214,7 @@ def _patient_row(pt: Patient, lmp: date | None, edd: date | None, pg_status: str
 
 @router.get("/patients")
 async def list_patients(q: str = Query("", max_length=100), limit: int = Query(50, ge=1, le=200),
-                        p: Principal = Depends(require("patients:read")), db: AsyncSession = Depends(get_db)):
+                        p: Principal = Depends(require("patients:read")), db: AsyncSession = Depends(get_db, scope="function")):
     latest_pg = (select(Pregnancy).ext(distinct_on(Pregnancy.patient_id))
                  .order_by(Pregnancy.patient_id, Pregnancy.created_at.desc()).subquery())
     next_fu = (select(func.min(FollowUp.scheduled_at)).where(FollowUp.patient_id == Patient.id,
@@ -237,7 +237,7 @@ async def list_patients(q: str = Query("", max_length=100), limit: int = Query(5
 
 @router.post("/patients", status_code=201)
 async def register_patient(body: PatientRegisterIn, request: Request,
-                           p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db)):
+                           p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db, scope="function")):
     today = _today()
     try:
         preg.validate_lmp(body.lmp, today)
@@ -296,7 +296,7 @@ async def register_patient(body: PatientRegisterIn, request: Request,
 
 @router.get("/patients/{patient_id}")
 async def get_patient(patient_id: uuid.UUID, request: Request, p: Principal = Depends(require("patients:read")),
-                      db: AsyncSession = Depends(get_db)):
+                      db: AsyncSession = Depends(get_db, scope="function")):
     pt = await _patient_or_404(db, patient_id)
     pgs = (await db.execute(select(Pregnancy).where(Pregnancy.patient_id == pt.id)
                             .order_by(Pregnancy.created_at.desc()))).scalars().all()
@@ -351,7 +351,7 @@ async def get_patient(patient_id: uuid.UUID, request: Request, p: Principal = De
 
 @router.post("/patients/{patient_id}/phone-checked")
 async def phone_checked(patient_id: uuid.UUID, request: Request, p: Principal = Depends(require("patients:write")),
-                        db: AsyncSession = Depends(get_db)):
+                        db: AsyncSession = Depends(get_db, scope="function")):
     """The nurse rang the number while she was at the desk, and her phone rang."""
     pt = await _patient_or_404(db, patient_id)
     pt.phone_checked_at = datetime.now(timezone.utc)
@@ -361,7 +361,7 @@ async def phone_checked(patient_id: uuid.UUID, request: Request, p: Principal = 
 
 @router.post("/patients/{patient_id}/sign-in-code")
 async def sign_in_code(patient_id: uuid.UUID, body: SignInCodeIn, request: Request,
-                       p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db)):
+                       p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db, scope="function")):
     """A code for her, or for her emergency contact, to sign in on their own phone. Shown to the nurse once."""
     pt = await _patient_or_404(db, patient_id)
     name, phone, page = pt.full_name, pt.phone, "/mother"
@@ -377,7 +377,7 @@ async def sign_in_code(patient_id: uuid.UUID, body: SignInCodeIn, request: Reque
 
 @router.patch("/patients/{patient_id}")
 async def update_patient(patient_id: uuid.UUID, body: PatientUpdateIn, request: Request,
-                         p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db)):
+                         p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db, scope="function")):
     pt = await _patient_or_404(db, patient_id)
     changed = []
     if body.language and body.language != pt.language:
@@ -403,7 +403,7 @@ async def update_patient(patient_id: uuid.UUID, body: PatientUpdateIn, request: 
 
 @router.post("/patients/{patient_id}/consents", status_code=201)
 async def change_consent(patient_id: uuid.UUID, body: ConsentChangeIn, request: Request,
-                         p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db)):
+                         p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db, scope="function")):
     pt = await _patient_or_404(db, patient_id)
     db.add(Consent(hospital_id=p.hospital_id, patient_id=pt.id, consent_type=body.consent_type,
                    granted=body.granted, method=body.method, recorded_by=p.user_id))
@@ -420,7 +420,7 @@ async def change_consent(patient_id: uuid.UUID, body: ConsentChangeIn, request: 
 
 @router.post("/patients/{patient_id}/delivery")
 async def record_delivery(patient_id: uuid.UUID, body: DeliveryIn, request: Request,
-                          p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db)):
+                          p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db, scope="function")):
     """Switch to postnatal care: close ANC, schedule WHO postnatal contacts and check-in calls."""
     pt = await _patient_or_404(db, patient_id)
     if body.delivery_date > _today():
@@ -477,7 +477,7 @@ FOLLOW_UP_STATUSES = {"scheduled", "dispatching", "in_progress", "completed", "n
 @router.get("/follow-ups")
 async def list_follow_ups(response: Response, status: str = Query("", max_length=120),
                           limit: int = Query(200, ge=1, le=200), offset: int = Query(0, ge=0),
-                          p: Principal = Depends(require("patients:read")), db: AsyncSession = Depends(get_db)):
+                          p: Principal = Depends(require("patients:read")), db: AsyncSession = Depends(get_db, scope="function")):
     stmt = select(FollowUp, Patient.full_name, Patient.hospital_number).join(Patient, Patient.id == FollowUp.patient_id)
     if status:  # one status, or several separated by commas
         wanted = {s.strip() for s in status.split(",")}
@@ -510,7 +510,7 @@ async def _schedule(db, p, request, patient_id, at: datetime, reason: str,
 
 @router.post("/patients/{patient_id}/follow-ups", status_code=201)
 async def schedule_follow_up(patient_id: uuid.UUID, body: FollowUpIn, request: Request,
-                             p: Principal = Depends(require("followups:write")), db: AsyncSession = Depends(get_db)):
+                             p: Principal = Depends(require("followups:write")), db: AsyncSession = Depends(get_db, scope="function")):
     at = body.scheduled_at if body.scheduled_at.tzinfo else body.scheduled_at.replace(tzinfo=LAGOS)
     if at < datetime.now(timezone.utc) - timedelta(minutes=5):
         raise HTTPException(422, "Choose a time in the future")
@@ -539,7 +539,7 @@ async def call_now(patient_id: uuid.UUID, request: Request, p: Principal = Depen
 
 @router.post("/follow-ups/{follow_up_id}/cancel")
 async def cancel_follow_up(follow_up_id: uuid.UUID, request: Request,
-                           p: Principal = Depends(require("followups:write")), db: AsyncSession = Depends(get_db)):
+                           p: Principal = Depends(require("followups:write")), db: AsyncSession = Depends(get_db, scope="function")):
     fu = await db.get(FollowUp, follow_up_id)
     if fu is None:
         raise HTTPException(404, "Follow-up not found")
@@ -552,7 +552,7 @@ async def cancel_follow_up(follow_up_id: uuid.UUID, request: Request,
 
 @router.get("/calls")
 async def list_calls(response: Response, limit: int = Query(200, ge=1, le=200), offset: int = Query(0, ge=0),
-                     p: Principal = Depends(require("calls:read")), db: AsyncSession = Depends(get_db)):
+                     p: Principal = Depends(require("calls:read")), db: AsyncSession = Depends(get_db, scope="function")):
     stmt = (select(Call, Patient.full_name, User.full_name).outerjoin(Patient, Patient.id == Call.patient_id)
             .outerjoin(User, User.id == Call.nurse_id)
             .order_by(Call.created_at.desc(), Call.id))
@@ -561,7 +561,7 @@ async def list_calls(response: Response, limit: int = Query(200, ge=1, le=200), 
 
 @router.get("/calls/{call_id}")
 async def get_call(call_id: uuid.UUID, request: Request, p: Principal = Depends(require("calls:read")),
-                   db: AsyncSession = Depends(get_db)):
+                   db: AsyncSession = Depends(get_db, scope="function")):
     call = await db.get(Call, call_id)
     if call is None:
         raise HTTPException(404, "Call not found")
@@ -611,7 +611,7 @@ def _alert_row(a: Alert, name: str | None = None, number: str | None = None, rul
 async def list_alerts(response: Response,
                       status: str = Query("active", pattern="^(active|open|acknowledged|resolved|all)$"),
                       limit: int = Query(200, ge=1, le=200), offset: int = Query(0, ge=0),
-                      p: Principal = Depends(require("alerts:read")), db: AsyncSession = Depends(get_db)):
+                      p: Principal = Depends(require("alerts:read")), db: AsyncSession = Depends(get_db, scope="function")):
     stmt = _alert_select()
     if status == "active":
         stmt = stmt.where(Alert.status != "resolved")
@@ -632,7 +632,7 @@ async def _alert_or_404(db, alert_id) -> Alert:
 
 @router.get("/alerts/{alert_id}")
 async def get_alert(alert_id: uuid.UUID, request: Request, p: Principal = Depends(require("alerts:read")),
-                    db: AsyncSession = Depends(get_db)):
+                    db: AsyncSession = Depends(get_db, scope="function")):
     a = await db.get(Alert, alert_id)
     if a is None:
         raise HTTPException(404, "Alert not found")
@@ -683,7 +683,7 @@ def _note_row(n: AlertNote, author: str) -> dict:
 
 @router.post("/alerts/{alert_id}/notes", status_code=201)
 async def add_alert_note(alert_id: uuid.UUID, body: AlertNoteIn, request: Request,
-                         p: Principal = Depends(require("alerts:act")), db: AsyncSession = Depends(get_db)):
+                         p: Principal = Depends(require("alerts:act")), db: AsyncSession = Depends(get_db, scope="function")):
     """Progress so far ("called twice, no answer"). Notes cannot be edited or deleted."""
     a = await _alert_or_404(db, alert_id)
     note = AlertNote(hospital_id=p.hospital_id, alert_id=a.id, author_id=p.user_id, text=body.text)
@@ -696,7 +696,7 @@ async def add_alert_note(alert_id: uuid.UUID, body: AlertNoteIn, request: Reques
 
 @router.post("/alerts/{alert_id}/acknowledge")
 async def acknowledge(alert_id: uuid.UUID, request: Request, p: Principal = Depends(require("alerts:act")),
-                      db: AsyncSession = Depends(get_db)):
+                      db: AsyncSession = Depends(get_db, scope="function")):
     a = await _alert_or_404(db, alert_id)
     if a.status != "open":
         raise HTTPException(409, f"Alert is already {a.status}")
@@ -709,7 +709,7 @@ async def acknowledge(alert_id: uuid.UUID, request: Request, p: Principal = Depe
 
 @router.post("/alerts/{alert_id}/assign")
 async def assign(alert_id: uuid.UUID, body: AssignIn, request: Request, p: Principal = Depends(require("alerts:act")),
-                 db: AsyncSession = Depends(get_db)):
+                 db: AsyncSession = Depends(get_db, scope="function")):
     a = await _alert_or_404(db, alert_id)
     member = (await db.execute(select(Membership).where(Membership.user_id == body.user_id,
                                                         Membership.is_active.is_(True)))).scalar_one_or_none()
@@ -722,7 +722,7 @@ async def assign(alert_id: uuid.UUID, body: AssignIn, request: Request, p: Princ
 
 @router.post("/alerts/{alert_id}/resolve")
 async def resolve(alert_id: uuid.UUID, body: ResolveIn, request: Request, p: Principal = Depends(require("alerts:act")),
-                  db: AsyncSession = Depends(get_db)):
+                  db: AsyncSession = Depends(get_db, scope="function")):
     a = await _alert_or_404(db, alert_id)
     if a.status == "resolved":
         raise HTTPException(409, "Alert is already resolved")
@@ -741,7 +741,7 @@ async def resolve(alert_id: uuid.UUID, body: ResolveIn, request: Request, p: Pri
 @router.get("/appointments")
 async def list_appointments(from_: date | None = Query(None, alias="from"), to: date | None = Query(None),
                             status: str = Query("", pattern="^(|scheduled|attended|missed|cancelled)$"),
-                            p: Principal = Depends(require("patients:read")), db: AsyncSession = Depends(get_db)):
+                            p: Principal = Depends(require("patients:read")), db: AsyncSession = Depends(get_db, scope="function")):
     start = from_ or _today() - timedelta(days=30)
     end = to or start + timedelta(days=120)
     if end < start or (end - start).days > 400:
@@ -751,7 +751,7 @@ async def list_appointments(from_: date | None = Query(None, alias="from"), to: 
 
 @router.patch("/appointments/{appointment_id}")
 async def update_appointment(appointment_id: uuid.UUID, body: AppointmentUpdateIn, request: Request,
-                             p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db)):
+                             p: Principal = Depends(require("patients:write")), db: AsyncSession = Depends(get_db, scope="function")):
     a = await db.get(Appointment, appointment_id, with_for_update=True)
     if a is None:
         raise HTTPException(404, "Appointment not found")
@@ -788,7 +788,7 @@ async def update_appointment(appointment_id: uuid.UUID, body: AppointmentUpdateI
 
 @router.get("/reports")
 async def facility_reports(days: int = Query(30, ge=1, le=366), p: Principal = Depends(require("patients:read")),
-                           db: AsyncSession = Depends(get_db)):
+                           db: AsyncSession = Depends(get_db, scope="function")):
     return await reports.facility_report(db, days)
 
 
@@ -801,13 +801,13 @@ def _settings_row(h: Hospital) -> dict:
 
 
 @router.get("/settings")
-async def get_facility_settings(p: Principal = Depends(hospital_user), db: AsyncSession = Depends(get_db)):
+async def get_facility_settings(p: Principal = Depends(hospital_user), db: AsyncSession = Depends(get_db, scope="function")):
     return _settings_row(await db.get(Hospital, p.hospital_id))
 
 
 @router.patch("/settings")
 async def update_facility_settings(body: FacilitySettingsIn, request: Request,
-                                   p: Principal = Depends(require("hospital:manage")), db: AsyncSession = Depends(get_db)):
+                                   p: Principal = Depends(require("hospital:manage")), db: AsyncSession = Depends(get_db, scope="function")):
     """A new check-in time applies to calls scheduled from now on; calls already booked keep theirs."""
     h = await db.get(Hospital, p.hospital_id, with_for_update=True)
     changes = body.model_dump(exclude_none=True)
@@ -825,7 +825,7 @@ async def update_facility_settings(body: FacilitySettingsIn, request: Request,
 
 @router.get("/audit")
 async def facility_audit(limit: int = Query(100, ge=1, le=500), p: Principal = Depends(require("audit:read")),
-                         db: AsyncSession = Depends(get_db)):
+                         db: AsyncSession = Depends(get_db, scope="function")):
     rows = (await db.execute(select(AuditLog).order_by(AuditLog.id.desc()).limit(limit))).scalars().all()
     return [{"at": r.at, "actor_type": r.actor_type, "actor_id": r.actor_id, "action": r.action,
              "entity_type": r.entity_type, "entity_id": r.entity_id, "details": r.details} for r in rows]

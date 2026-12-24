@@ -55,7 +55,9 @@ async def transaction(ctx: TenantContext | None = None) -> AsyncIterator[AsyncSe
 
 
 async def get_db() -> AsyncIterator[AsyncSession]:
-    """FastAPI dependency: one transaction per request, committed on success."""
+    """One transaction per request, committed on success. Always as `Depends(get_db, scope="function")`: then it is committed BEFORE the
+    answer goes out. Without that, FastAPI commits after it: on the live server a code was refused that the nurse had just been given,
+    and a commit that fails would have been reported as done."""
     async with sessionmaker()() as db:
         async with db.begin():
             await apply_context(db, TenantContext())

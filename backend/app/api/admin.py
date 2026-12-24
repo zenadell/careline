@@ -30,13 +30,13 @@ async def _audit(db, p: Principal, request: Request, action: str, entity_type: s
 
 
 @router.get("/stats")
-async def stats(p: Principal = Depends(platform_admin), db: AsyncSession = Depends(get_db)):
+async def stats(p: Principal = Depends(platform_admin), db: AsyncSession = Depends(get_db, scope="function")):
     return (await db.execute(text("SELECT platform_stats()"))).scalar_one()
 
 
 @router.get("/hospitals")
 async def hospitals(status: str = Query("", max_length=20), p: Principal = Depends(platform_admin),
-                    db: AsyncSession = Depends(get_db)):
+                    db: AsyncSession = Depends(get_db, scope="function")):
     activity = {r.hospital_id: r for r in (await db.execute(text("SELECT * FROM hospital_activity()"))).all()}
     stmt = select(Hospital).order_by(Hospital.created_at.desc(), Hospital.name)
     if status:
@@ -55,7 +55,7 @@ async def hospitals(status: str = Query("", max_length=20), p: Principal = Depen
 
 @router.post("/hospitals/{hospital_id}/{action}")
 async def hospital_action(hospital_id: uuid.UUID, action: str, request: Request,
-                          p: Principal = Depends(platform_admin), db: AsyncSession = Depends(get_db)):
+                          p: Principal = Depends(platform_admin), db: AsyncSession = Depends(get_db, scope="function")):
     target = {"approve": "approved", "suspend": "suspended", "reject": "rejected", "reinstate": "approved"}.get(action)
     if target is None:
         raise HTTPException(404, "Unknown action")
@@ -79,7 +79,7 @@ def _calls_row(h: Hospital) -> dict:
 
 @router.patch("/hospitals/{hospital_id}")
 async def hospital_calls(hospital_id: uuid.UUID, body: HospitalCallsIn, request: Request,
-                         p: Principal = Depends(platform_admin), db: AsyncSession = Depends(get_db)):
+                         p: Principal = Depends(platform_admin), db: AsyncSession = Depends(get_db, scope="function")):
     """How this facility calls: voice, time and languages. The facility can change them too, in its own settings."""
     h = await db.get(Hospital, hospital_id, with_for_update=True)
     if h is None:
@@ -99,13 +99,13 @@ def _call_settings_row(s: CallSettings) -> dict:
 
 
 @router.get("/call-settings")
-async def get_call_settings(p: Principal = Depends(platform_admin), db: AsyncSession = Depends(get_db)):
+async def get_call_settings(p: Principal = Depends(platform_admin), db: AsyncSession = Depends(get_db, scope="function")):
     return _call_settings_row(await call_settings.load(db))
 
 
 @router.patch("/call-settings")
 async def change_call_settings(body: CallSettingsIn, request: Request, p: Principal = Depends(platform_admin),
-                               db: AsyncSession = Depends(get_db)):
+                               db: AsyncSession = Depends(get_db, scope="function")):
     """Used from the next call on."""
     s = await db.get(CallSettings, 1, with_for_update=True)
     changes = {k: v for k, v in body.model_dump(exclude_none=True).items() if v != getattr(s, k)}
@@ -131,7 +131,7 @@ async def wake_voice_agent(p: Principal = Depends(platform_admin)):
 
 
 @router.get("/users")
-async def users(p: Principal = Depends(platform_admin), db: AsyncSession = Depends(get_db)):
+async def users(p: Principal = Depends(platform_admin), db: AsyncSession = Depends(get_db, scope="function")):
     mems: dict[uuid.UUID, list] = {}
     for m, name in (await db.execute(select(Membership, Hospital.name).join(Hospital, Hospital.id == Membership.hospital_id))).all():
         mems.setdefault(m.user_id, []).append({"hospital": name, "role": m.role, "active": m.is_active})
@@ -143,7 +143,7 @@ async def users(p: Principal = Depends(platform_admin), db: AsyncSession = Depen
 
 @router.post("/users/{user_id}/{action}")
 async def user_action(user_id: uuid.UUID, action: str, request: Request, p: Principal = Depends(platform_admin),
-                      db: AsyncSession = Depends(get_db)):
+                      db: AsyncSession = Depends(get_db, scope="function")):
     if action not in {"disable", "enable", "unlock", "reset-password"}:
         raise HTTPException(404, "Unknown action")
     if user_id == p.user_id:
@@ -166,7 +166,7 @@ async def user_action(user_id: uuid.UUID, action: str, request: Request, p: Prin
 
 
 @router.get("/services")
-async def services(p: Principal = Depends(platform_admin), db: AsyncSession = Depends(get_db)):
+async def services(p: Principal = Depends(platform_admin), db: AsyncSession = Depends(get_db, scope="function")):
     """Telephony and AI service monitoring."""
     s = get_settings()
     db_ok = (await db.execute(text("SELECT 1"))).scalar_one() == 1
@@ -184,7 +184,7 @@ async def services(p: Principal = Depends(platform_admin), db: AsyncSession = De
 
 @router.get("/audit")
 async def audit_log(limit: int = Query(200, ge=1, le=1000), p: Principal = Depends(platform_admin),
-                    db: AsyncSession = Depends(get_db)):
+                    db: AsyncSession = Depends(get_db, scope="function")):
     rows = (await db.execute(text("SELECT * FROM audit_all(:n)"), {"n": limit})).mappings().all()
     return [{"id": r["id"], "at": r["at"], "actor_type": r["actor_type"], "actor_id": r["actor_id"],
              "hospital_id": str(r["hospital_id"]) if r["hospital_id"] else None, "action": r["action"],
@@ -193,5 +193,5 @@ async def audit_log(limit: int = Query(200, ge=1, le=1000), p: Principal = Depen
 
 
 @router.get("/audit/verify")
-async def audit_verify(p: Principal = Depends(platform_admin), db: AsyncSession = Depends(get_db)):
+async def audit_verify(p: Principal = Depends(platform_admin), db: AsyncSession = Depends(get_db, scope="function")):
     return await audit.verify_chain(db)

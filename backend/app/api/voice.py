@@ -83,7 +83,7 @@ async def _signs(db: AsyncSession, call: Call) -> list[str]:
 
 
 @router.get("/calls/{call_id}/context")
-async def call_context(call_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+async def call_context(call_id: uuid.UUID, db: AsyncSession = Depends(get_db, scope="function")):
     """Everything the agent needs to run the call. Dial target is decided here, not by the agent."""
     call = await _call(db, call_id)
     if call.status in ("completed", "no_answer", "failed"):
@@ -114,7 +114,7 @@ async def call_context(call_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/calls/inbound", status_code=201)
-async def inbound(body: VoiceInboundIn, db: AsyncSession = Depends(get_db)):
+async def inbound(body: VoiceInboundIn, db: AsyncSession = Depends(get_db, scope="function")):
     """A call to the CareLine number: identify the caller if registered, else route to the default facility."""
     try:
         idx = phone_index(body.caller_phone)
@@ -148,14 +148,14 @@ async def inbound(body: VoiceInboundIn, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/calls/{call_id}/status")
-async def call_status(call_id: uuid.UUID, body: VoiceStatusIn, db: AsyncSession = Depends(get_db)):
+async def call_status(call_id: uuid.UUID, body: VoiceStatusIn, db: AsyncSession = Depends(get_db, scope="function")):
     call = await _call(db, call_id)
     await clinical.set_call_status(db, call, body.status, body.detail, actor=ACTOR)
     return {"ok": True}
 
 
 @router.post("/calls/{call_id}/symptoms")
-async def symptoms(call_id: uuid.UUID, body: VoiceSymptomsIn, db: AsyncSession = Depends(get_db)):
+async def symptoms(call_id: uuid.UUID, body: VoiceSymptomsIn, db: AsyncSession = Depends(get_db, scope="function")):
     call = await _call(db, call_id)
     result = await clinical.ingest_symptoms(db, call, body.symptoms, actor=ACTOR, asking=body.asking)
     result.pop("explanation", None)
@@ -165,20 +165,20 @@ async def symptoms(call_id: uuid.UUID, body: VoiceSymptomsIn, db: AsyncSession =
 
 
 @router.post("/calls/{call_id}/location")
-async def location(call_id: uuid.UUID, body: VoiceLocationIn, db: AsyncSession = Depends(get_db)):
+async def location(call_id: uuid.UUID, body: VoiceLocationIn, db: AsyncSession = Depends(get_db, scope="function")):
     call = await _call(db, call_id)
     return await clinical.record_location(db, call, body.description, body.matched_registered_address, actor=ACTOR)
 
 
 @router.post("/calls/{call_id}/help")
-async def get_help(call_id: uuid.UUID, body: VoiceHelpIn, db: AsyncSession = Depends(get_db)):
+async def get_help(call_id: uuid.UUID, body: VoiceHelpIn, db: AsyncSession = Depends(get_db, scope="function")):
     """After a danger sign: can she come by herself? If not, her family is rung now, or the staff take charge."""
     call = await _call(db, call_id)
     return await getting_help.arrange(db, call, body.can_go, actor=ACTOR)
 
 
 @router.post("/calls/{call_id}/family")
-async def family_says(call_id: uuid.UUID, body: VoiceFamilyIn, db: AsyncSession = Depends(get_db)):
+async def family_says(call_id: uuid.UUID, body: VoiceFamilyIn, db: AsyncSession = Depends(get_db, scope="function")):
     """A call to her family: they have said if they bring her. She may still be on the line and waiting to hear it."""
     call = await _call(db, call_id)
     if call.call_type != "family_alert":
@@ -189,7 +189,7 @@ async def family_says(call_id: uuid.UUID, body: VoiceFamilyIn, db: AsyncSession 
 
 
 @router.post("/calls/{call_id}/complete")
-async def complete(call_id: uuid.UUID, body: VoiceCompleteIn, db: AsyncSession = Depends(get_db)):
+async def complete(call_id: uuid.UUID, body: VoiceCompleteIn, db: AsyncSession = Depends(get_db, scope="function")):
     call = await _call(db, call_id)
     await clinical.complete_call(db, call, summary=body.summary, transcript=body.transcript, outcome=body.outcome,
                                  actor=ACTOR, call_back_minutes=body.call_back_minutes, family_coming=body.family_coming)
@@ -197,7 +197,7 @@ async def complete(call_id: uuid.UUID, body: VoiceCompleteIn, db: AsyncSession =
 
 
 @router.post("/calls/{call_id}/log", include_in_schema=False)
-async def save_log(call_id: uuid.UUID, body: VoiceLogIn, db: AsyncSession = Depends(get_db)):
+async def save_log(call_id: uuid.UUID, body: VoiceLogIn, db: AsyncSession = Depends(get_db, scope="function")):
     """Testing only (CARELINE_CALL_LOG_DIR): LiveKit's server forgets everything after a call, so the readable log comes here."""
     folder = get_settings().call_log_dir
     if not folder:

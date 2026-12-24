@@ -28,7 +28,7 @@ async def _audit(db: AsyncSession, p: Principal, request: Request, action: str, 
 
 
 @router.get("")
-async def phone(can_talk: bool = True, p: Principal = Depends(require("calls:read")), db: AsyncSession = Depends(get_db)):
+async def phone(can_talk: bool = True, p: Principal = Depends(require("calls:read")), db: AsyncSession = Depends(get_db, scope="function")):
     """Asked every few seconds by every open dashboard. `can_talk`: this browser may use a microphone."""
     if not p.can(MAY_TALK):
         return {"ringing": []}
@@ -49,7 +49,7 @@ async def phone(can_talk: bool = True, p: Principal = Depends(require("calls:rea
 
 
 @router.post("/who-answers")
-async def who_answers(body: WhoAnswersIn, request: Request, p: Principal = Depends(require(MAY_TALK)), db: AsyncSession = Depends(get_db)):
+async def who_answers(body: WhoAnswersIn, request: Request, p: Principal = Depends(require(MAY_TALK)), db: AsyncSession = Depends(get_db, scope="function")):
     """For the next call on. A nurse decides it on the day, so this needs no manager."""
     h = await db.get(Hospital, p.hospital_id, with_for_update=True)
     h.answers = body.answers
@@ -65,7 +65,7 @@ async def _call(db: AsyncSession, call_id: uuid.UUID) -> Call:
 
 
 @router.post("/{call_id}/answer")
-async def answer(call_id: uuid.UUID, request: Request, p: Principal = Depends(require(MAY_TALK)), db: AsyncSession = Depends(get_db)):
+async def answer(call_id: uuid.UUID, request: Request, p: Principal = Depends(require(MAY_TALK)), db: AsyncSession = Depends(get_db, scope="function")):
     """The first nurse gets the call."""
     call = await _call(db, call_id)
     if call.status != "ringing" or call.rings_clinic_until is None:
@@ -84,7 +84,7 @@ async def let_ai(call_id: uuid.UUID, p: Principal = Depends(require(MAY_TALK))):
 
 
 @router.post("/call")
-async def call_her(body: CallHerIn, request: Request, p: Principal = Depends(require(MAY_TALK)), db: AsyncSession = Depends(get_db)):
+async def call_her(body: CallHerIn, request: Request, p: Principal = Depends(require(MAY_TALK)), db: AsyncSession = Depends(get_db, scope="function")):
     """A nurse rings a patient herself. Consent for automated calls is about the AI, not about her own nurse."""
     limiter.check(f"nurse-call:{p.user_id}", 20, 600)
     pt = await db.get(Patient, body.patient_id, with_for_update=True)  # two nurses, one call
@@ -117,7 +117,7 @@ async def _own(db: AsyncSession, call_id: uuid.UUID, p: Principal) -> Call:
 
 
 @router.post("/{call_id}/hang-up")
-async def hang_up(call_id: uuid.UUID, p: Principal = Depends(require(MAY_TALK)), db: AsyncSession = Depends(get_db)):
+async def hang_up(call_id: uuid.UUID, p: Principal = Depends(require(MAY_TALK)), db: AsyncSession = Depends(get_db, scope="function")):
     """Also asked when she has hung up, to hear how it ended."""
     call = await _own(db, call_id, p)
     await nurse_calls.over(db, call, actor=str(p.user_id))
@@ -125,7 +125,7 @@ async def hang_up(call_id: uuid.UUID, p: Principal = Depends(require(MAY_TALK)),
 
 
 @router.post("/{call_id}/note")
-async def note(call_id: uuid.UUID, body: CallNoteIn, request: Request, p: Principal = Depends(require(MAY_TALK)), db: AsyncSession = Depends(get_db)):
+async def note(call_id: uuid.UUID, body: CallNoteIn, request: Request, p: Principal = Depends(require(MAY_TALK)), db: AsyncSession = Depends(get_db, scope="function")):
     """What was said. Nothing is recorded, so this is all that stays of the call."""
     call = await _own(db, call_id, p)
     call.summary = body.text

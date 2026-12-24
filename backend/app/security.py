@@ -158,7 +158,7 @@ async def _load_session(request: Request, db: AsyncSession) -> tuple[Session, st
     return sess, token
 
 
-async def session_principal(request: Request, db: AsyncSession = Depends(get_db)) -> Principal:
+async def session_principal(request: Request, db: AsyncSession = Depends(get_db, scope="function")) -> Principal:
     """Any valid session, including one still waiting for its MFA code."""
     sess, _ = await _load_session(request, db)
     p = Principal(session_id=sess.id, portal=sess.portal, hospital_id=sess.hospital_id,
@@ -193,7 +193,7 @@ def _require_mfa(p: Principal) -> None:
 
 
 async def hospital_user(request: Request, p: Principal = Depends(session_principal),
-                        db: AsyncSession = Depends(get_db)) -> Principal:
+                        db: AsyncSession = Depends(get_db, scope="function")) -> Principal:
     if p.portal != "hospital":
         raise HTTPException(403, "Hospital portal only")
     _require_mfa(p)
@@ -210,7 +210,7 @@ def require(permission: str):
 
 
 async def platform_admin(p: Principal = Depends(session_principal),
-                         db: AsyncSession = Depends(get_db)) -> Principal:
+                         db: AsyncSession = Depends(get_db, scope="function")) -> Principal:
     if p.portal != "admin":
         raise HTTPException(403, "Admin portal only")
     _require_mfa(p)  # always: admins must use MFA
@@ -218,14 +218,14 @@ async def platform_admin(p: Principal = Depends(session_principal),
     return p
 
 
-async def mother(p: Principal = Depends(session_principal), db: AsyncSession = Depends(get_db)) -> Principal:
+async def mother(p: Principal = Depends(session_principal), db: AsyncSession = Depends(get_db, scope="function")) -> Principal:
     if p.portal != "mother" or not p.mother_index:
         raise HTTPException(403, "Mother portal only")
     await apply_context(db, TenantContext(scope="mother", mother_index=p.mother_index))
     return p
 
 
-async def family(p: Principal = Depends(session_principal), db: AsyncSession = Depends(get_db)) -> Principal:
+async def family(p: Principal = Depends(session_principal), db: AsyncSession = Depends(get_db, scope="function")) -> Principal:
     """Somebody a patient named as her emergency contact."""
     if p.portal != "family" or not p.mother_index:
         raise HTTPException(403, "Family portal only")
