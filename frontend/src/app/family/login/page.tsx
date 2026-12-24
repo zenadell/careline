@@ -19,7 +19,7 @@ export default function FamilyLoginPage({ searchParams }: PageProps<"/family/log
       title="You are the one we call"
       subtitle="Sign in with the number she gave as her emergency contact"
       alternatives={[{ href: "/mother/login", label: "I am the mother", icon: <Icon name="pregnant_woman" size={20} /> }]}
-      footer={<p>You don&apos;t need this page to get our call. On a real line it comes to your normal phone.</p>}
+      footer={<p>Stay signed in and keep this page open: CareLine rings you here if she needs help.</p>}
     >
       <Suspense fallback={<FormSkeleton rows={1} />}>
         <Form searchParams={searchParams} />

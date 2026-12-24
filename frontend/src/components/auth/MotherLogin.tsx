@@ -1,15 +1,14 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { requestOtp, verifyOtp, type PhonePortal } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
 import { AuthButton, AuthField } from "./AuthField";
+import { openFresh } from "@/lib/openFresh";
 
 /** Sign-in with a phone number and the code from the clinic, or by SMS if the platform sends them. For mothers and their family. */
 export function MotherLogin({ next, reason, portal = "mother" }: { next: string; reason?: string; portal?: PhonePortal }) {
-  const router = useRouter();
   const [phone, setPhone] = useState("");
   const [sent, setSent] = useState<{ message: string; devCode?: string } | null>(null);
   const [code, setCode] = useState("");
@@ -77,8 +76,7 @@ export function MotherLogin({ next, reason, portal = "mother" }: { next: string;
               e.preventDefault();
               run(async () => {
                 await verifyOtp(portal, phone.trim(), code.replace(/\D/g, ""));
-                router.replace(next);
-                router.refresh();
+                await openFresh(next);
               });
             }}
           >

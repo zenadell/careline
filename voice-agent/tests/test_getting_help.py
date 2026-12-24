@@ -47,7 +47,8 @@ def backend(tmp_path):
 
 async def in_danger(backend, who="p_amaka", kind=CallType.CHECKIN):
     c = CallController(backend, kind, backend.patients.get(who), caller_phone="+2348099999999", call_id="c1")
-    talk = [("said", "Any headache?"), ("heard", "Yes, a very bad one, and my eyes are blurry.")]
+    talk = [("said", "Any headache?"), ("heard", "Yes, a very bad one, and my eyes are blurry."),
+            ("said", "Any swelling in your face or your hands?"), ("heard", "No.")]
     c.talk = lambda: talk
     c.talked = talk
     # strong, and still there: it has been asked (test_asking_first.py)

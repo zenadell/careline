@@ -9,6 +9,7 @@ import { phoneLogout, saveMotherLanguage } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
 import type { MotherProfile } from "@/lib/types";
 import { IconBadge } from "./MobileFrame";
+import { openFresh } from "@/lib/openFresh";
 
 const input =
   "w-full min-h-[52px] rounded-[18px] border border-outline-variant bg-cream px-gutter-md py-2.5 text-body-lg text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors";
@@ -58,8 +59,7 @@ export function MyInfoForm({
     } catch {
       /* already signed out */
     }
-    router.replace("/mother/login");
-    router.refresh();
+    await openFresh("/mother/login");
   };
   return (
     <form

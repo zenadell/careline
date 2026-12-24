@@ -14,6 +14,7 @@ from typing import Protocol
 from ..config import get_settings
 from ..db import TenantContext, transaction
 from . import call_settings, voice_line, webcall
+from .sms import is_demo_number
 
 log = logging.getLogger("careline.telephony")
 
@@ -58,9 +59,15 @@ async def _agent_place() -> str:
         return (await call_settings.load(db)).agent_place
 
 
-def get_telephony() -> Telephony:
+def on_her_screen(phone: str | None) -> bool:
+    """Does this person answer on their own web page instead of a phone? Everybody does while there is no phone line. With one,
+    only the demo patients still do: their numbers are made up, and ringing them could reach a stranger."""
+    return get_settings().telephony != "livekit" or is_demo_number(phone)
+
+
+def get_telephony(phone: str | None = None) -> Telephony:
     s = get_settings()
-    if s.telephony == "livekit":
+    if not on_her_screen(phone):
         if not (s.livekit_url and s.livekit_api_key and s.livekit_api_secret):
             raise RuntimeError("CARELINE_TELEPHONY=livekit needs CARELINE_LIVEKIT_URL, _API_KEY and _API_SECRET")
         return LiveKitTelephony()

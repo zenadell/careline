@@ -7,6 +7,7 @@ derived from the session token."""
 
 from __future__ import annotations
 
+import ipaddress
 import secrets
 import time
 import uuid
@@ -48,8 +49,28 @@ def now() -> datetime:
 
 def client_ip(request: Request) -> str:
     # Behind a reverse proxy, configure the proxy (e.g. uvicorn --proxy-headers with
-    # --forwarded-allow-ips) so request.client is the real client. Never trust raw headers here.
+    # --forwarded-allow-ips) so request.client is the real client, or name the header that the host itself always writes
+    # (CARELINE_CLIENT_IP_HEADER). Never trust any other header here.
+    if name := get_settings().client_ip_header:
+        try:
+            return str(ipaddress.ip_address(request.headers.get(name, "").strip()))
+        except ValueError:
+            pass
     return request.client.host if request.client else ""
+
+
+def _https_only(request: Request) -> bool:
+    """Cookies travel over https only. The one exception is a developer who opens the site from a phone on the same Wi-Fi
+    (http://192.168.x.x:3000): there the phone would throw the cookie away, and nobody could sign in."""
+    s = get_settings()
+    if s.cookie_secure and s.env == "dev":
+        host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").rsplit(":", 1)[0]
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            return True
+        return ip.is_loopback or not ip.is_private
+    return s.cookie_secure
 
 
 @dataclass
@@ -104,10 +125,11 @@ async def create_session(
     await db.flush()
     max_age = hours * 3600
     session_cookie, csrf_cookie = _cookies(portal)
-    response.set_cookie(session_cookie, token, max_age=max_age, httponly=True, secure=s.cookie_secure,
+    https_only = _https_only(request)
+    response.set_cookie(session_cookie, token, max_age=max_age, httponly=True, secure=https_only,
                         samesite="strict", path="/")
     # Readable by the page's own JavaScript (to echo in the header), useless to other sites.
-    response.set_cookie(csrf_cookie, csrf_for(token), max_age=max_age, httponly=False, secure=s.cookie_secure,
+    response.set_cookie(csrf_cookie, csrf_for(token), max_age=max_age, httponly=False, secure=https_only,
                         samesite="strict", path="/")
     return sess
 

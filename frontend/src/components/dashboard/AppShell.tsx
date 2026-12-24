@@ -11,6 +11,7 @@ import { LogoMark } from "@/components/ui/Logo";
 import { button } from "@/components/ui/button";
 import { logout } from "@/lib/api/actions";
 import { adminNav, hospitalNav, isActive, type NavSection } from "./nav";
+import { openFresh } from "@/lib/openFresh";
 
 export interface ShellUser {
   name: string;
@@ -172,7 +173,6 @@ function SidebarBody({
 
 /** Always-visible sign out at the foot of the sidebar (and the phone drawer). */
 function SidebarSignOut({ login }: { login: string }) {
-  const router = useRouter();
   const [leaving, setLeaving] = useState(false);
   return (
     <button
@@ -185,8 +185,7 @@ function SidebarSignOut({ login }: { login: string }) {
         } catch {
           /* already signed out */
         }
-        router.replace(login);
-        router.refresh();
+        await openFresh(login);
       }}
       className="group mx-3 mb-3 flex items-center gap-3 rounded-2xl px-3 py-2.5 font-label text-label-lg text-on-surface/80 transition-colors hover:bg-critical-container/70 hover:text-critical disabled:opacity-60"
     >
@@ -220,7 +219,6 @@ function PromoCard({ portal }: { portal: "hospital" | "admin" }) {
 }
 
 function FacilityPill({ facilities, facilityId }: { facilities: { id: string; name: string }[]; facilityId?: string }) {
-  const router = useRouter();
   const current = facilities.find((f) => f.id === facilityId) ?? facilities[0];
   const switchTo = async (id: string) => {
     try {
@@ -229,7 +227,7 @@ function FacilityPill({ facilities, facilityId }: { facilities: { id: string; na
       /* already signed out */
     }
     // A session belongs to one facility, so switching means signing in again.
-    router.replace(`/login?facility=${id}&reason=${encodeURIComponent("Sign in again to open the other facility.")}`);
+    await openFresh(`/login?facility=${id}&reason=${encodeURIComponent("Sign in again to open the other facility.")}`);
   };
   return (
     <div className="mx-4 mb-2 flex items-center gap-2 rounded-2xl bg-soft-blush/70 px-3 py-2">
@@ -291,7 +289,6 @@ function SearchButton() {
 }
 
 function ProfileMenu({ user, login }: { user: ShellUser; login: string }) {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const signOut = async () => {
@@ -301,8 +298,7 @@ function ProfileMenu({ user, login }: { user: ShellUser; login: string }) {
     } catch {
       /* already signed out */
     }
-    router.replace(login);
-    router.refresh();
+    await openFresh(login);
   };
   return (
     <div className="relative">

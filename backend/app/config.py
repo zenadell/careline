@@ -28,6 +28,14 @@ class Settings(BaseSettings):
     # Owner role: migrations only.
     migration_database_url: str = "postgresql+asyncpg://careline_owner:dev_owner_pw@localhost:5433/careline"
 
+    # A hosted backend only (scripts/start-live.sh). The database's own superuser: it makes the two roles above, nothing else.
+    admin_database_url: str = ""
+    # The header in which the host writes the visitor's address (Railway: x-real-ip). Leave it empty if anybody can reach this
+    # backend without passing the host's front door: then they could write anything in it.
+    client_ip_header: str = ""
+    # Puts the fictional patients and clinics on a live server, with this password instead of the published one.
+    demo_password: str = ""
+
     # Field encryption keys, "id:base64key" comma-separated. The first one encrypts; all decrypt (rotation).
     data_keys: str = _DEV_DATA_KEY
     # HMAC key for blind indexes (lookup of encrypted phone numbers).
@@ -96,6 +104,8 @@ class Settings(BaseSettings):
                 bad.append("CARELINE_TEST_CONSOLE must be false")
             if self.call_log_dir:
                 bad.append("CARELINE_CALL_LOG_DIR must be empty (call logs are plain text)")
+            if self.telephony == "livekit" and not (self.livekit_url and self.livekit_api_key and self.livekit_api_secret):
+                bad.append("CARELINE_TELEPHONY=livekit needs CARELINE_LIVEKIT_URL, _API_KEY and _API_SECRET")
             if bad:
                 raise ValueError("Refusing to start in production with unsafe settings: " + ", ".join(bad))
         return self

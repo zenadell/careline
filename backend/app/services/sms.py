@@ -32,14 +32,14 @@ def can_send_codes() -> bool:
     return bool(s.twilio_account_sid and s.twilio_auth_token and s.twilio_verify_sid)
 
 
-def can_send_alerts() -> bool:
+def is_demo_number(phone: str | None) -> bool:
+    """The made-up numbers of the demo patients and clinics (+234 800 000 0xxx). No SMS and no call can reach them."""
+    return (phone or "").startswith("+2348000000")
+
+
+def can_send_alerts(clinic_phone: str | None) -> bool:
     s = get_settings()
-    return bool(s.twilio_account_sid and s.twilio_auth_token and s.twilio_from)
-
-
-def is_demo_number(phone: str) -> bool:
-    """The made-up numbers of the demo patients (+234 800 000 00xx). No SMS can reach them."""
-    return phone.startswith("+23480000000")
+    return bool(s.twilio_account_sid and s.twilio_auth_token and s.twilio_from) and not is_demo_number(clinic_phone)
 
 
 async def _post(url: str, data: dict[str, str]) -> httpx.Response:

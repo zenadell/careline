@@ -2,16 +2,16 @@
 
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+
 import { useEffect, useRef, useState } from "react";
 import { phoneLogout } from "@/lib/api/actions";
+import { openFresh } from "@/lib/openFresh";
 
 /**
  * Round "me" button with a small menu: My information, Help, Sign out.
  * Used in the desktop top navigation and the phone top bar.
  */
 export function AccountMenu({ align = "right" }: { align?: "right" | "left" }) {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -36,8 +36,7 @@ export function AccountMenu({ align = "right" }: { align?: "right" | "left" }) {
     } catch {
       /* already signed out */
     }
-    router.replace("/mother/login");
-    router.refresh();
+    await openFresh("/mother/login");
   };
 
   const item = "flex items-center gap-3 w-full rounded-[18px] px-3 py-2.5 text-left font-label text-label-lg transition-colors";

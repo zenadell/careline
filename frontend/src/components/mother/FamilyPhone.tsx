@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { LogoMark } from "@/components/ui/Logo";
 import { phoneLogout, ringingCall } from "@/lib/api/actions";
@@ -9,10 +8,10 @@ import { ActiveCall } from "./ActiveCall";
 import { DeclineCall } from "./DeclineCall";
 import { AnswerIcon, IncomingCall } from "./IncomingCall";
 import { onTime, readyToRing } from "./ringing";
+import { openFresh } from "@/lib/openFresh";
 
 /** The phone of her husband, sister or neighbour: quiet, until CareLine needs somebody to bring her to a hospital. */
 export function FamilyPhone({ name, people }: { name: string; people: { name: string; relationship: string; clinic: string }[] }) {
-  const router = useRouter();
   const [about, setAbout] = useState<string | null>(null); // who the ringing call is about
   const [last, setLast] = useState<BLastFamilyCall | null>(null); // the case that is still open
   const [talking, setTalking] = useState(false);
@@ -89,8 +88,7 @@ export function FamilyPhone({ name, people }: { name: string; people: { name: st
         type="button"
         onClick={async () => {
           await phoneLogout("family").catch(() => {});
-          router.replace("/family/login");
-          router.refresh();
+          await openFresh("/family/login");
         }}
         className="font-label text-label-md text-primary"
       >

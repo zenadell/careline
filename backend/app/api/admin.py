@@ -175,7 +175,7 @@ async def services(p: Principal = Depends(platform_admin), db: AsyncSession = De
         "database": {"ok": db_ok},
         "telephony": {"provider": s.telephony, "configured": s.telephony == "simulated" or bool(s.livekit_url),
                       "calls": st.get("calls") or {}, "calls_last_24h": st.get("calls_last_24h")},
-        "sms": {"codes": sms.can_send_codes(), "alerts": sms.can_send_alerts(), **sms.state},
+        "sms": {"codes": sms.can_send_codes(), "alerts": sms.can_send_alerts(""), **sms.state},
         "scheduler": {"enabled": s.scheduler_enabled, **scheduler.state},
         "voice_agent": {"place": (await call_settings.load(db)).agent_place, "service_token_set": bool(s.voice_service_token)},
         "rules_engine": {"version": RULES_VERSION},

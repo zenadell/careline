@@ -9,6 +9,16 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${BACKEND}/api/:path*` }];
   },
+  // Nobody may put these pages inside another site, and only this site may use the microphone and the position.
+  async headers() {
+    return [{ source: "/:path*", headers: [
+      { key: "X-Frame-Options", value: "DENY" },
+      { key: "X-Content-Type-Options", value: "nosniff" },
+      { key: "Referrer-Policy", value: "no-referrer" },
+      { key: "Permissions-Policy", value: "camera=(), microphone=(self), geolocation=(self)" },
+    ] }];
+  },
+  poweredByHeader: false,
   // Hide the floating Next.js dev badge (it overlapped the mobile tab bar).
   devIndicators: false,
   // Let phones on the same Wi-Fi (e.g. an iPhone opening http://192.168.0.94:3000)

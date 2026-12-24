@@ -19,16 +19,20 @@ log = logging.getLogger("careline.scheduler")
 state = {"last_run": None, "last_error": None, "dispatched": 0}
 
 
+async def _whose_phone(db, fu: FollowUp, patient: Patient) -> str | None:
+    if fu.call_type != "family_alert":
+        return patient.phone
+    contact = (await db.execute(select(EmergencyContact).where(EmergencyContact.patient_id == patient.id))).scalars().first()
+    return contact.phone if contact else None
+
+
 async def _eligibility(db, fu: FollowUp, patient: Patient | None) -> str:
     if patient is None or patient.status != "active":
         return "patient is not active"
     if fu.call_type == "checkin" and not await latest_consent(db, patient.id, "automated_calls"):
         return "no consent for automated calls"
-    if fu.call_type == "family_alert":
-        contact = (await db.execute(select(EmergencyContact).where(
-            EmergencyContact.patient_id == patient.id))).scalars().first()
-        if contact is None:
-            return "no emergency contact"
+    if fu.call_type == "family_alert" and not await _whose_phone(db, fu, patient):
+        return "no emergency contact"
     return ""
 
 
@@ -61,7 +65,6 @@ async def run_once(limit: int = 20) -> int:
         s = await call_settings.load(db)
         claimed = (await db.execute(text("SELECT id, hospital_id FROM claim_due_follow_ups(:n, :automatic)"),
                                     {"n": limit, "automatic": s.automatic_calls})).all()
-    telephony = get_telephony()
     placed = 0
     for fu_id, hospital_id in claimed:
         async with transaction(TenantContext(hospital_id=hospital_id, scope="system")) as db:
@@ -74,6 +77,7 @@ async def run_once(limit: int = 20) -> int:
                                    hospital_id=hospital_id, entity_type="follow_up", entity_id=fu.id,
                                    details={"reason": problem})
                 continue
+            telephony = get_telephony(await _whose_phone(db, fu, patient))
             call = Call(hospital_id=hospital_id, patient_id=fu.patient_id, follow_up_id=fu.id, direction="outbound",
                         call_type=fu.call_type, status="ringing", provider=telephony.name, language=patient.language)
             db.add(call)

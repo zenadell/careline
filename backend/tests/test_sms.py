@@ -95,12 +95,15 @@ async def test_unknown_and_demo_numbers_cost_nothing(client, twilio):
 @pytest.mark.parametrize("down, status", [(False, "sent"), (True, "failed")])
 async def test_a_danger_sign_sends_a_real_sms_to_the_clinic(nurse, voice, owner_db, twilio, down, status):
     twilio.down = down
+    clinic = "UPDATE hospitals SET phone = $1 WHERE slug = 'abakpa-phc'"
+    await owner_db.execute(clinic, "+2348035590070")  # the demo clinic's own number is made up: it gets no SMS
     pid = await find_patient(nurse, "Amaka")
     call = await _ringing_call(nurse, pid)
     r = await voice.post(f"/api/voice/calls/{call}/symptoms", json={"symptoms": [
         {"code": "vaginal_bleeding", "present": True, "confidence": 0.95, "patient_words": "I am bleeding"}]})
     assert r.json()["level"] == "red" and "health_worker_sms" in r.json()["alerts_sent"]
     await twilio.was_asked(1)
+    await owner_db.execute(clinic, "+2348000000090")
     [message] = twilio.got("Messages.json")
     assert message["From"] == "CareLine" and message["To"].startswith("+234")
     assert "ABK/0001" in message["Body"] and "Amaka" not in message["Body"] and "bleed" not in message["Body"]
@@ -150,3 +153,33 @@ async def test_one_facility_cannot_open_another(client, nurse, other_nurse, admi
     assert (await nurse.post(f"/api/v1/hospital/staff/{made['user_id']}/reset-password")).status_code == 403
     r = await admin.post(f"/api/v1/admin/users/{made['user_id']}/reset-password")
     assert r.status_code == 200 and (await client().login("two@demo.careline.ng", password=r.json()["temporary_password"]))
+
+
+# --- a phone line, but made-up numbers ----------------------------------------------------------------------------------
+
+async def test_a_made_up_number_is_never_rung_and_never_gets_an_sms(client, nurse, twilio, monkeypatch):
+    """With a real phone line and real SMS, the demo patients still answer on their own page. A real patient's phone rings."""
+    from app.services import scheduler, telephony
+    s, rung = get_settings(), []
+    monkeypatch.setattr(s, "telephony", "livekit")
+    for k, v in (("livekit_url", "wss://example.livekit.cloud"), ("livekit_api_key", "key"), ("livekit_api_secret", "s" * 40)):
+        monkeypatch.setattr(s, k, v)
+
+    async def ring(self, call_id, call_type):
+        rung.append((self.name, str(call_id)))
+    monkeypatch.setattr(telephony.LiveKitTelephony, "place_call", ring)
+    monkeypatch.setattr(telephony.SimulatedTelephony, "place_call", ring)
+
+    real = (await nurse.post("/api/v1/hospital/patients", new_patient_body(full_name="Real Phone", phone="+2348035590077"))).json()["id"]
+    demo = (await nurse.post("/api/v1/hospital/patients", new_patient_body(full_name="Made Up", phone="+2348000000555"))).json()["id"]
+    for patient, how, on_screen in ((real, "livekit", False), (demo, "simulated", True)):
+        r = await nurse.post(f"/api/v1/hospital/patients/{patient}/call-now")
+        assert r.status_code == 201, r.text
+        assert [n for n, c in rung if c == r.json()["call_id"]] == [how]
+        assert (await nurse.get(f"/api/v1/hospital/patients/{patient}")).json()["no_phone_line"] is on_screen
+    assert scheduler.state["last_error"] is None
+
+    monkeypatch.setattr(s, "env", "prod")
+    r = await client().post(f"{M}/request", {"phone": "08000000555"}, csrf=False)
+    assert r.json() == {"by_sms": False, "message": "Enter the sign-in code your clinic gave you."}
+    assert not telephony.is_demo_number("+2348035590077") and not twilio.got("Verifications")

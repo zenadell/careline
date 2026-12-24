@@ -201,7 +201,7 @@ async def staff_must_act(db: AsyncSession, alert: Alert) -> None:
     db.add(Notification(hospital_id=alert.hospital_id, alert_id=alert.id, channel="dashboard", recipient="staff must take charge",
                         status="sent"))
     hospital = await db.get(Hospital, alert.hospital_id)
-    if hospital.sms_escalation and sms.can_send_alerts():
+    if hospital.sms_escalation and sms.can_send_alerts(hospital.phone):
         n = Notification(hospital_id=alert.hospital_id, alert_id=alert.id, channel="sms", recipient="staff must take charge", status="queued")
         db.add(n)
         await db.flush()
@@ -315,7 +315,7 @@ async def _tell_the_other_hospital(db: AsyncSession, alert: Alert, call: Call, w
             await audit.record(db, "alert.referral_received", actor_type="service", actor_id=actor, hospital_id=to,
                                entity_type="alert", entity_id=theirs.id)
             hospital = await db.get(Hospital, to)
-            if hospital.sms_escalation and sms.can_send_alerts():
+            if hospital.sms_escalation and sms.can_send_alerts(hospital.phone):
                 n = Notification(hospital_id=to, alert_id=theirs.id, channel="sms", recipient="on_duty_health_worker", status="queued")
                 db.add(n)
                 await db.flush()

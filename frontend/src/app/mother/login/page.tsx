@@ -20,7 +20,7 @@ export default function MotherLoginPage({ searchParams }: PageProps<"/mother/log
       title="Welcome, mama"
       subtitle="Sign in with the phone number your clinic registered"
       alternatives={[{ href: "/family/login", label: "I am her husband or family", icon: <Icon name="group" size={20} /> }, { href: "/login", label: "I work at a clinic", icon: <Icon name="local_hospital" size={20} /> }]}
-      footer={<p>You don&apos;t need this app to get CareLine calls. They come to your normal phone.</p>}
+      footer={<p>Stay signed in and keep this page open: CareLine rings you here.</p>}
     >
       <Suspense fallback={<FormSkeleton rows={1} />}>
         <Form searchParams={searchParams} />

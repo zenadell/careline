@@ -42,8 +42,8 @@ WRAP_UP = ("The caller has had your advice. If they agreed or have nothing more 
 STAY_WITH_HER = ("There is a danger sign and nothing is settled yet, so do not leave them in silence. If they have not said yet how they get "
                  "to the hospital, ask one short question now: can they get there right now, by themselves or with somebody who is with "
                  "them? If they have said it, call get_help now, without saying anything first.")
-KEEP_COMPANY = ("Their phone is still ringing and nobody has picked up yet. They should not wait in silence: say one short, calm thing now, or ask who "
-                "is near them. Do not say that anybody is coming.")
+KEEP_COMPANY = ("They are still waiting on the line to hear about their family, and it is quiet. True right now: {truth} Say one short, calm thing, so that "
+                "they know you are there, and nothing that you have said already. Do not say that anybody is coming, and do not say goodbye.")
 INTERRUPTED = ('They spoke while you were talking, so you stopped, and they have NOT heard this: "{left}". First answer what they have just said, '
                'in a few words. Then finish what you were saying, in easy words, as people do ("so, what I was asking..."), unless they have '
                "already answered it. Begin nothing else before that is done.")
@@ -127,6 +127,7 @@ class Waits:
     news: float = 1.0  # there is something to tell her, and nobody speaks
     unanswered: float = 4.0  # the same after a question of ours: she may be thinking about her answer
     look: float = 3.0  # between two looks at the call to her family
+    company: float = 11.0  # she waits to hear about her family, and nobody has spoken for so long
     goodbye: float = 2.5  # after the goodbye, before hanging up: on a weak network she hears it up to 2 s later
     last_words: float = 3.5  # she says bye too, and the AI may answer her
     say_bye: float = 4.0  # the call is saved: the goodbye normally starts within 2 to 4 s
@@ -351,8 +352,10 @@ class CallFlow:
         c = self.controller
         while c.family_state in ("calling", "talking"):
             await asyncio.sleep(self.waits.look)
+            before = c.family_state
             if await c.look_at_family():
-                self.on_event("family", f"{c.help.family_name}: {FAMILY.get(c.family_state, c.family_state)}")
+                self.on_event("family", f"{c.help.family_name}: " + (
+                    FAMILY.get(c.family_state, c.family_state) if c.family_state != before else "no answer yet, she does not wait any longer"))
                 if not c.finished:
                     self._wait()
         self._watching = None
@@ -387,7 +390,8 @@ class CallFlow:
             return
         whole = next((t for t in (c.saying, c.said_before) if t.split()[:2] == self._last_said.split()[:2]), "").split()
         self._left = " ".join(whole[len(self._last_said.split()):])
-        if self._from_tool and c.red and c.to_tell and len(self._last_said.split()) <= FEW_WORDS:
+        heard = len(self._last_said.split())
+        if self._from_tool and c.red and c.to_tell and (heard <= FEW_WORDS or heard < len(self._left.split())):
             c.news = c.to_tell  # "Together," and she was interrupted: why they must go was never said
         elif len(self._left.split()) >= 3:
             c.news = INTERRUPTED.format(left=self._left)
@@ -470,16 +474,19 @@ class CallFlow:
             seconds, then = w.say_bye, self._not_saved
         elif self.controller.news:
             seconds, then = w.unanswered if asks(self._last_said) else w.news, self._tell_the_news
+        elif self.controller.she_waits and not self._broke_off:  # there is nothing to do but wait: no "hello, can you hear me?"
+            seconds, then = w.company, lambda: self._say("she waits to hear about her family: a kind word", KEEP_COMPANY.format(
+                truth=self.controller.truth_about_family()))
         elif not asks(self._last_said) and not PATIENT.search(self._last_said):
             holds = HOLD_ON.search(self._last_said)
             filler = holds and self._from_tool and not RECORDING.search(self._last_said)
             promised = holds and not filler
             text = TOOL_NOW if promised else TELL + self.controller.to_tell if filler and self.controller.to_tell else \
                 STAY_WITH_HER if self.controller.red and self.controller.can_go is None else \
-                KEEP_COMPANY if self.controller.it_rings else self.controller.to_ask() if self.controller.undecided else \
+                self.controller.to_ask() if self.controller.undecided else \
                 WRAP_UP if self.controller.all_said() else GO_ON
             why = "AI promised to record something and did not" if promised else "AI stopped without a question"
-            seconds = w.tool if promised else w.quiet if self.controller.it_rings else w.go_on
+            seconds = w.tool if promised else w.go_on
             then = self._promised if promised else lambda: (
                 self._save(why) if self.controller.all_answered() else self._say(why, text))
             if self._broke_off and not holds:
@@ -524,6 +531,9 @@ class CallFlow:
     def _not_saved(self) -> None:
         """It said goodbye without calling finish_call. The code can save a finished check-in itself."""
         c = self.controller
+        if c.she_waits:  # she does not go yet
+            c.goodbye_said = False
+            return self._wait()
         if c.wants_to_go() or c.unsaved():
             return self._save("AI said goodbye but did not save the call")
         if c.call_type == CallType.CHECKIN and c.all_said():

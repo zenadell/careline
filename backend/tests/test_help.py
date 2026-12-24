@@ -457,6 +457,16 @@ async def test_she_hears_when_he_picks_up_and_what_he_says(nurse, voice):
     assert (await voice.post(f"{V}/{call}/family", json={"coming": True})).status_code == 409  # that is her own call
 
 
+async def test_his_call_raises_no_second_alert_for_the_same_emergency(nurse, voice):
+    pid, call, _ = await danger(nurse, voice, "One Alert Mother")
+    await help_her(voice, call, can_go=False)
+    [his] = await family_call(nurse, pid)
+    await voice.post(f"{V}/{his['id']}/status", json={"status": "in_progress"})
+    r = await voice.post(f"{V}/{his['id']}/symptoms", json={"symptoms": [{"code": "convulsions", "present": True, "confidence": 0.9}]})
+    assert r.status_code == 200
+    assert len(await alerts_for(nurse, call)) == 1 and not await alerts_for(nurse, his["id"])
+
+
 async def test_he_missed_the_call_and_his_page_tells_him(nurse, voice, client):
     pid, call, family = await danger(nurse, voice, "Missed Mother")
     he = client()

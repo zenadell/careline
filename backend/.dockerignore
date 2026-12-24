@@ -1,0 +1,8 @@
+# Secrets and local data never go into the image.
+.env
+.env.*
+.pgdata
+.venv
+**/__pycache__
+tests
+*.log

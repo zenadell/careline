@@ -63,7 +63,7 @@ export default async function MotherSupportPage() {
           </SoftCard>
           <SoftCard delay={0.26} className="flex items-start gap-3 !bg-peach-soft">
             <IconBadge icon="translate" tone="peach" size="sm" className="!bg-surface-card" />
-            <p className="text-body-md text-on-surface">CareLine calls you on your normal phone line — no smartphone or data needed. Speak in the language you are most comfortable with.</p>
+            <p className="text-body-md text-on-surface">CareLine rings you here, on this page. Keep it open to hear it. Speak in the language you are most comfortable with.</p>
           </SoftCard>
         </section>
       </Content>

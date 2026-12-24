@@ -14,6 +14,10 @@ Building the frontend? Start with [`backend/API.md`](backend/API.md).
 
 Copy `.env.example` to `.env` in `backend/` and `voice-agent/`, then follow each folder's README. Never commit `.env` files or real patient data.
 
+## Going live
+
+See [DEPLOY.md](DEPLOY.md).
+
 ## Working together
 
 1. `git pull` on `main` before you start.

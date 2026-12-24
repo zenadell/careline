@@ -112,7 +112,7 @@ async def ingest_symptoms(db: AsyncSession, call: Call, symptoms: list[SymptomIn
                        details={"level": ev.level, "rules": ev.matched_rules, "rules_version": ev.rules_version})
 
     alerts_sent: list[str] = []
-    if ev.level in ("amber", "red"):
+    if ev.level in ("amber", "red") and call.call_type != "family_alert":  # there is one already: that is why her family was rung
         if alert is None:
             alert = Alert(hospital_id=call.hospital_id, patient_id=call.patient_id, call_id=call.id,
                           assessment_id=assessment.id, severity=ev.level, explanation=ev.explanation)
@@ -168,7 +168,7 @@ async def _notify(db: AsyncSession, alert: Alert, call: Call, *, newly_red: bool
         # The facility can turn the SMS off; the dashboard alert and the family call never stop.
         hospital = await db.get(Hospital, alert.hospital_id)
         if hospital.sms_escalation:
-            real = sms.can_send_alerts()
+            real = sms.can_send_alerts(hospital.phone)
             n = add("sms", "on_duty_health_worker", "queued" if real else "simulated")
             if n and real:
                 await db.flush()

@@ -13,7 +13,6 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..config import get_settings
 from ..crypto import hash_password, mask_phone, phone_index
 from ..db import TenantContext, get_db, transaction
 from ..models import (
@@ -55,6 +54,7 @@ from ..services import appointments as visits
 from ..services import audit, call_settings, case_report, clinical, reports, scheduler, sign_in, voice_line
 from ..services import help as getting_help
 from ..services.consent import latest_consent
+from ..services.telephony import on_her_screen
 
 router = APIRouter(prefix="/api/v1/hospital", tags=["hospital"])
 
@@ -333,7 +333,7 @@ async def get_patient(patient_id: uuid.UUID, request: Request, p: Principal = De
                         for g in pgs],
         "emergency_contacts": [{"name": c.name, "relationship": c.relationship, "phone": c.phone,
                                 "language": c.language} for c in contacts],
-        "no_phone_line": get_settings().telephony == "simulated",  # their calls are answered on /mother and /family
+        "no_phone_line": on_her_screen(pt.phone),  # their calls are answered on /mother and /family
         "consent": current_consent,
         "appointments": [{"id": str(a.id), "kind": a.kind, "contact_number": a.contact_number,
                           "gestational_week": a.gestational_week, "date": a.scheduled_for,
@@ -667,7 +667,7 @@ async def get_alert(alert_id: uuid.UUID, request: Request, p: Principal = Depend
         "done": done,
         "family_calls": [{"id": str(c.id), "at": c.created_at, "answered_at": c.started_at, "ended_at": c.ended_at, "status": c.status,
                           "summary": c.summary, "transcript": json.loads(c.transcript) if c.transcript else []} for c in family],
-        "no_phone_line": get_settings().telephony == "simulated",
+        "no_phone_line": on_her_screen(contact["phone"] if contact else ""),
         "notifications": [{"channel": n.channel, "recipient": n.recipient, "status": n.status} for n in sent],
     }
 

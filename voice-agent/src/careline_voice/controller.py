@@ -12,7 +12,9 @@ from dataclasses import replace
 
 from .backend import Backend
 from .location import match_location
-from .notes import ASKED_ABOUT, SIGNS, Notes, asked_about, call_back_in, can_go, how_bad, is_mild, must_go, sounds_bad, take_notes, topic
+from .notes import (
+    ASKED_ABOUT, SIGNS, Notes, asked_about, asks_something_else, call_back_in, can_go, how_bad, is_mild, must_go, sounds_bad, take_notes, topic, was_asked,
+)
 from .prompts import GREETING_NAME, checkin_questions
 from .schema import (
     CallReport,
@@ -49,9 +51,16 @@ CAN_THEY_GO = ("can they get there right now, by themselves or with somebody who
 ANSWERS_BEFORE_DECIDING = 6
 # Her family's phone rings for one minute, and she stays on the line to hear if they pick up.
 RINGS_FOR = 80.0
-STAY_WHILE_IT_RINGS = ("Do not say goodbye yet: the phone is ringing, and you are told in a moment if somebody picks up. Until then stay "
-                       "with her, one short, calm thing in each turn: who is near her now; that she sits, or lies down on her left side; that "
-                       "the door is open; that her clinic card and her phone are next to her.")
+# They have picked up. In the call of 24 December, 18:01, she was told "take care now" five seconds later, and never heard that her
+# husband's brother was on his way. So long she waits for the answer. After that the goodbye says who else knows.
+TALKS_FOR = 150.0
+KEPT_WAITING = 6  # so often a goodbye is sent back while she waits
+STAY = ("Until then stay with her, one short, calm thing in each turn, and leave her time to breathe: who is near her now; that she sits, or lies "
+        "down on her left side; that the door is open; that her clinic card and her phone are next to her.")
+STAY_WHILE_IT_RINGS = "Do not say goodbye yet: the phone is ringing, and you are told in a moment if somebody picks up. " + STAY
+BYE = ("Then a warm goodbye in your own words: keep the phone near, and call CareLine again at once if anything gets worse. "
+       "Call finish_call in the same turn.")
+STAY_WHILE_THEY_TALK = "Do not say goodbye yet: you are told in a moment what they answer. " + STAY
 
 # The AI is sent back this many times for questions it skipped. After that a nurse follows up instead.
 MAX_REMINDERS = 3
@@ -125,7 +134,9 @@ class CallController:
         self._asking_since: int | None = None  # how many answers she had given when that began
         self._last_known: object = None  # what was known about it when it was last sent
         self._leaving = False
-        self._ringing_since = 0.0
+        self._ringing_since = self._talking_since = 0.0
+        self._waited_enough = False
+        self._unasked_since: int | None = None  # how much had been said when the AI handed over a "no" to what nobody had asked
         self._kept_waiting = 0
         self._told_her = False
         self.family_coming: bool | None = None  # on a call to her family: they bring her now
@@ -181,6 +192,16 @@ class CallController:
     def it_rings(self) -> bool:
         """Her family's phone rings right now, and she is waiting to hear if they pick up."""
         return self.family_state == "calling" and time.monotonic() - self._ringing_since < RINGS_FOR
+
+    @property
+    def she_waits(self) -> bool:
+        """For what her family answers: she stays on the line until she knows it."""
+        return self.it_rings or self.family_state == "talking" and time.monotonic() - self._talking_since < TALKS_FOR
+
+    def _stay(self) -> str:
+        first = "" if self.location or self.help and self.help.hospital and not self.help.own else \
+            "If she has not said it yet, first ask if she is at home now. "
+        return first + (STAY_WHILE_IT_RINGS if self.family_state == "calling" else STAY_WHILE_THEY_TALK)
 
     def nobody_is_coming_yet(self) -> bool:
         """After a danger sign, "your husband is coming" is only true once he has said so."""
@@ -248,9 +269,32 @@ class CallController:
         return self.undecided and bool(about := asked_about(said)) and not set(about) & {
             *ASKED_ABOUT, "vaginal_bleeding", "heavy_bleeding_after_birth"}
 
+    def _never_asked(self, new: list[SymptomReport], notes: Notes) -> list[str]:
+        """What the AI calls fine, and nobody has asked her about. It is not written down: the nurses would read it as her answer, and
+        CareLine would never ask. In a language that the code does not read, the AI is believed."""
+        talk = self.talk()
+        if self.call_type != CallType.CHECKIN or not talk or self.language not in (Language.ENGLISH, Language.PIDGIN):
+            return []
+        asks = {c for q in checkin_questions(self.patient) for c in q.codes} if self.patient else set()
+        said = [text for kind, text in talk if kind == "said"]
+        out = [r.code for r in new if not r.present and r.code not in notes.fine and _key(r) not in self.symptoms
+               and not any(was_asked(r.code, text, asks) for text in said)]
+        if out and self._unasked_since is not None:  # sent back once already, and it has asked since, in words the code does not know
+            out = out[sum(asks_something_else(text) for kind, text in talk[self._unasked_since:] if kind == "said"):]
+        if out:
+            self._unasked_since = len(talk)
+            log.info("%s: the AI called fine what nobody asked about: %s", self.call_id, ", ".join(out))
+        return out
+
     async def _record_symptoms(self, new: list[SymptomReport], language: Language | None) -> dict:
+        if self.call_type == CallType.FAMILY_ALERT:
+            # He is told what she said. Handed over again from his call, it was a second alert for the same emergency.
+            return {"say_to_patient": "The nurses have all of this already, so there is nothing to record on this call. If they told you something new "
+                                      "about her, put it in the summary of finish_call. Go on with getting her to the hospital."}
         self.language, self._language_heard = language or self.language, bool(language) or self._language_heard
         notes = self._notes()
+        never_asked = self._never_asked(new, notes)
+        new = [r for r in new if r.present or r.code not in never_asked]
         for r in [exact for r in new for exact in self._as_strong_as_she_said(r, notes)]:
             if (old := self.symptoms.get(_key(r))) and old.present and r.present:  # sent again: what was known about it stays
                 r = r.model_copy(update={"strong": old.strong if r.strong is None else r.strong, "since": r.since or old.since,
@@ -282,7 +326,7 @@ class CallController:
         if self.undecided:
             self._asking_since = len(self.heard) if self._asking_since is None else self._asking_since
             return {"level": "undecided", "clarify": [], "alerts_sent": [], "ask_first": result.ask_first,
-                    "say_to_patient": self.to_ask() + self._in_her_language()}
+                    "say_to_patient": self.to_ask() + self._in_her_language()} | ({"not_saved_you_never_asked": never_asked} if never_asked else {})
         # Once alerts have gone out for red, a later answer in the same call cannot undo them.
         if self.triage and _LEVEL_ORDER[self.triage.level] > _LEVEL_ORDER[result.level]:
             result = self.triage.model_copy(update={"clarify": result.clarify})
@@ -292,6 +336,8 @@ class CallController:
         out = {"level": result.level.value, "clarify": result.clarify, "alerts_sent": result.alerts_sent}
         if added:
             out["also_noted"] = added
+        if never_asked:
+            out["not_saved_you_never_asked"] = never_asked
         missing = self.not_asked_yet()
         if len(missing) < self._missing < 99:
             self._reminders = 0  # it is getting on with it
@@ -454,7 +500,7 @@ class CallController:
         ask = not self.location and not (h.hospital and not h.own)
         return self._told(f"{self._what_is_done()} " + (
             "Then ask ONE question: are they at home now? If they are somewhere else, call record_location with the place. "
-            + (STAY_WHILE_IT_RINGS if self.it_rings else "") if ask else self._last_words())) | {k: v for k, v in {
+            + (STAY_WHILE_IT_RINGS if self.she_waits else "") if ask else self._last_words())) | {k: v for k, v in {
                 "hospital": h.hospital.name if h.hospital else "", "calling_now": h.family, "nurses_take_charge": h.staff}.items() if v}
 
     async def _family_says(self, coming: bool) -> str:
@@ -494,8 +540,8 @@ class CallController:
         if self.can_go:
             return ("Then a short, warm goodbye that wishes them a safe journey and says that they can call CareLine again at once if anything "
                     "changes, and call finish_call in the same turn.")
-        if self.it_rings:
-            return STAY_WHILE_IT_RINGS
+        if self.she_waits:
+            return self._stay()
         return "Ask them to keep the phone near them, because they will be called. Then say a warm goodbye and call finish_call in the same turn."
 
     # --- while her family's phone rings, and she waits on the line ------------------
@@ -506,11 +552,23 @@ class CallController:
             now = await self.backend.submit_help(self.call_id, None)
         except Exception:
             return False  # the next look is in a few seconds
-        if now.family_state == self.family_state:
+        if now.family_state != self.family_state:
+            self.help = now
+            self._talking_since = time.monotonic() if self.family_state == "talking" else self._talking_since
+            self.news = self._family_news() + self._in_her_language()
+            return True
+        if self.she_waits or self._waited_enough or self.finished:
             return False
-        self.help = now
-        self.news = self._family_news() + self._in_her_language()
+        self._waited_enough = True
+        self.news = self._no_answer_yet() + self._in_her_language()
         return True
+
+    def _no_answer_yet(self) -> str:
+        who = self.help.family_name or "their family"
+        what = f"{who} is still on the phone with CareLine, and has not said yes yet" if self.family_state == "talking" else \
+            f"{who} did not pick up yet, and CareLine keeps trying"
+        return (f"This takes longer. Tell her honestly and calmly: {what}. {self._staff().capitalize()} know about her. She keeps her phone near her, because "
+                f"she will be called. If a neighbour or a driver is near, she goes with them to {self._where()} at once and does not wait. {BYE}")
 
     def truth_about_family(self) -> str:
         who = self.help.family_name if self.help and self.help.family_name else "their family"
@@ -521,12 +579,11 @@ class CallController:
                 }.get(self.family_state, f"{self._staff()} know about it. Then ask how they get to {self._where()}.")
 
     def _family_news(self) -> str:
-        h, bye = self.help, "Then a warm goodbye in your own words: keep the phone near, and call CareLine again at once if anything gets worse. "
-        bye += "Call finish_call in the same turn."
+        h, bye = self.help, BYE
         who, state = h.family_name or "Their family", h.family_state
         if state == "talking":
             return (f"{who} has just picked up, and CareLine is telling them now what happened and asking them to come. Tell her that, in one or two "
-                    f"warm sentences. They have not said yes yet, so do not say that they are coming. {bye}")
+                    f"warm sentences. They have not said yes yet, so do not say that they are coming. {self._stay()}")
         if state == "coming":
             return (f"{who} has just said yes: they, or somebody they send, pick her up and bring her to {self._where()}. Tell her, relieved, in one or two "
                     f"short sentences. {bye}")
@@ -652,6 +709,7 @@ class CallController:
         if self.call_type == CallType.FAMILY_ALERT:
             self.family_coming = coming if coming is not None else self.family_coming
             await self.tell_her_family_is_coming()
+            return self.finish_call(summary, reason, call_back_minutes)
         self._leaving = reason == "caller_must_go"
         if (answer := self._can_they_go()) is not None:
             out = await self.get_help(answer)
@@ -693,10 +751,10 @@ class CallController:
                     if self.call_type == CallType.FAMILY_ALERT else f"Not yet. {self.to_ask()}" if self.undecided else
                     f"Not yet: this is a danger sign, and nobody knows how they get to the hospital. Ask: {CAN_THEY_GO}"
                     ) + self._in_her_language()
-        if self.it_rings and reason == "all_done" and self._kept_waiting < 3:
+        if self.she_waits and reason == "all_done" and self._kept_waiting < KEPT_WAITING:
             self._kept_waiting += 1
             self.goodbye_said = False
-            return f"Not yet. {STAY_WHILE_IT_RINGS}" + self._in_her_language()
+            return f"Not yet. {self._stay()}" + self._in_her_language()
         if (reason == "all_done" and self.call_type == CallType.CHECKIN and not red
                 and self.not_asked_yet() and self._reminders < MAX_REMINDERS):
             self._reminders += 1

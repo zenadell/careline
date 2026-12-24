@@ -257,6 +257,11 @@ class CallLog:
                 slips.append(e["text"])
         return slips
 
+    def _left_too_early(self) -> bool:
+        news = [e["text"] for e in self.entries if e["kind"] == "family"]
+        return (bool(news) and "has picked up" in news[-1] and not self.controller.had_to_go
+                and any(e["text"] == "CareLine hung up" for e in self.entries))
+
     def _promised_too_early(self) -> list[str]:
         """"Chinedu is coming", before Chinedu has said so."""
         red, wrong = False, []
@@ -322,6 +327,7 @@ class CallLog:
                 f"laughs in {laughs} and reacts (ah, oh, yay...) in {feels} of {len(texts)} turns"),
             "Never laughs at pain or danger": (not wrong_time, " / ".join(wrong_time)[:200]),
             "Never says that somebody is coming before they said yes": (not (early_promise := self._promised_too_early()), " / ".join(early_promise)[:200]),
+            "Stays with her until her family has answered": (not (early_end := self._left_too_early()), "she never heard what they said" if early_end else ""),
             "One question at a time": (not crowded, " / ".join(crowded)[:200]),
             "No scripted or repeated lines": (not scripted and not repeated, " / ".join(scripted + repeated)[:200]),
             "Every question asked, or danger sign first": (red or not missing, "; ".join(missing)),

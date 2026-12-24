@@ -36,7 +36,7 @@ from careline_voice.voice_check import RATE, VoiceCheck
 DATA = Path(__file__).resolve().parents[1] / "data" / "demo_patients.json"
 FAST = Waits(go_on=0.03, tool=0.06, answer=0.06, cut_in=0.03, after_tool=0.12, quiet=0.09, goodbye=0.02, last_words=0.06,
              no_goodbye=0.05, frozen=0.03, broke_off=0.01, dead=0.1, fresh=0.1, last_answer=0.03, say_bye=0.05,
-             hello=0.02, ignored=0.03, unheard=0.02, danger=0.02, news=0.02, unanswered=0.05, look=0.02,
+             hello=0.02, ignored=0.03, unheard=0.02, danger=0.02, news=0.02, unanswered=0.05, look=0.02, company=0.06,
              reconnect=(0.0, 0.0, 0.0))
 
 

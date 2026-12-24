@@ -51,7 +51,7 @@ async def ask(db: AsyncSession, request: Request, portal: str, phone: str) -> di
     s, idx = get_settings(), phone_index(phone)
     limiter.check(f"otp-ip:{client_ip(request)}", 10, 600)
     limiter.check(f"otp-phone:{idx}", 3, 600)
-    by_sms = sms.can_send_codes()
+    by_sms = sms.can_send_codes() and not sms.is_demo_number(phone)
     out = {"by_sms": by_sms, "message": "If this number is registered with a CareLine facility, a code has been sent." if by_sms else
            "Enter the sign-in code your clinic gave you."}
     if (await db.execute(text(KNOWN[portal]), {"i": idx})).scalar_one() == 0:

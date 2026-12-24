@@ -306,6 +306,22 @@ def _pairs(talk: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
     return [(q, _ECHO.sub("", ". ".join(a)).strip()) for q, a in out]
 
 
+def was_asked(code: str, said: str, asks: set[str]) -> bool:
+    """CareLine asked about it in this turn. In the call of 24 December, 18:01, the AI handed over "no bleeding, no fever, no belly pain,
+    the baby is fine", and had asked none of it: the nurses read it as her answers."""
+    said = _NO_SIGN.sub("", said) if "?" in said else ""
+    signs = [SIGNS[c] for c in {code, _SAME_QUESTION.get(code, code)} if c in SIGNS and _fits_her(c, asks, bool(_BABY.search(said)))]
+    return any(_re(words).search(said) for sign in signs for words in (sign.asked, sign.told) if words)
+
+
+def asks_something_else(said: str) -> bool:
+    """A question that is about no symptom the code knows, and no "how long?" or "is it gone now?" either: an answer to it can be about
+    anything."""
+    q = _question(said)
+    return bool(q) and not _topics(q, set()) and not any(p.search(q) for p in (
+        _FOLLOWS_UP, _CAN_SHE_STILL, _IS_IT_OVER, _IS_IT_THERE, _HOW_STRONG, _CAN_YOU_GO, _WHERE))
+
+
 def _question(said: str) -> str:
     """The last question in it. "Is this Amaka?" and "how are you?" are about no symptom, and find none."""
     return next((s.strip() for s in reversed(re.findall(r"[^.!?…]+[.!?…]*", said)) if "?" in s), "")
@@ -318,6 +334,10 @@ def sounds_bad(words: str) -> bool:
 def asked_about(said: str) -> list[str]:
     """Which symptoms the last question in it is about."""
     return _topics(_question(said), set())
+
+
+# One question covers both.
+_SAME_QUESTION = {"no_fetal_movement": "reduced_fetal_movement", "swelling_legs_feet": "swelling_face_hands"}
 
 
 def _fits_her(code: str, asks: set[str], baby: bool) -> bool:
@@ -338,6 +358,17 @@ def _topics(question: str, asks: set[str]) -> list[str]:
 
 def _clauses(text: str) -> list[str]:
     return [c.strip() for c in _CLAUSE.split(text) if c and c.strip()]
+
+
+# "I'm too weak to move" was written down as "the baby moves less", and is about herself. "I feel weak movements" is not.
+_HERSELF = _re(rf"\b(i['’]?m|i am|i feel|i dey|i was|i get|(mak|gett?)\w* me|my (body|legs?|hands?|head|waist|back)( \w+)?)"
+               rf"( (?!the\b|baby\b|him\b|it\b|he\b|she\b|her\b)[\w'’]+){{0,2}} (weak\w*|slow\w*)(?! (movement|kick)\w*)( (to|and) \w+)?|"
+               rf"\b(weak|tired|sick) to \w+|\bi( \w+)? {_NOT} (even |really |dey |fit )*(move|turn|play)\b")
+_ABOUT_THE_BABY = ("reduced_fetal_movement", "baby_not_feeding")
+
+
+def _without_herself(code: str, answer: str) -> str:
+    return _HERSELF.sub(" ", answer).strip(" .,;") if code in _ABOUT_THE_BABY else answer
 
 
 def _says_so(sign: Sign, answer: str) -> tuple[str, bool]:
@@ -370,6 +401,8 @@ def is_mild(text: str) -> bool:
 
 def _judge(code: str, question: str, answer: str) -> list[Problem | str]:
     """What her answer says about the symptom she was asked about: a problem, or the code of something that is fine."""
+    if not (answer := _without_herself(code, answer)):
+        return []
     sign, clauses = SIGNS[code], _clauses(answer)
     words, denied = _says_so(sign, answer)
     unsure = [_problem(code, answer, sure=False)]
@@ -422,9 +455,10 @@ def _by_herself(text: str, asked: list[str], found: list[Problem | str], asks: s
     out, baby, problems = [], bool(_BABY.search(text)), [r for r in found if isinstance(r, Problem)]
     judged = {*asked, *(p.code for p in problems)}
     for code, sign in SIGNS.items():
-        if code not in judged and _fits_her(code, asks, baby) and (not sign.asked or _re(sign.asked).search(text)):
-            if words := _says_so(sign, text)[0]:
-                out += [p for p in _exactly(code, text, words) if isinstance(p, Problem) and p.code not in judged]
+        said = _without_herself(code, text)
+        if code not in judged and _fits_her(code, asks, baby) and (not sign.asked or _re(sign.asked).search(said)):
+            if words := _says_so(sign, said)[0]:
+                out += [p for p in _exactly(code, said, words) if isinstance(p, Problem) and p.code not in judged]
     if out or any(p.sure for p in problems):
         return out
     return [_problem("other", c) for c in _clauses(text) if (m := _TROUBLE.search(c)) and not _only_asks(c) and not _DENIES.search(c[:m.start()])][:1]

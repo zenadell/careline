@@ -1,7 +1,7 @@
 """Security: tenant isolation, authentication, sessions, CSRF, MFA, audit integrity."""
 
 import pytest
-from conftest import find_patient, new_patient_body
+from conftest import DEMO_PASSWORD, find_patient, new_patient_body
 
 from app.config import Settings
 
@@ -201,3 +201,21 @@ async def test_audit_chain_detects_tampering(admin, owner_db):
         assert out["ok"] is False and out["broken_at_id"] == row["id"]
     finally:
         await owner_db.execute("UPDATE audit_logs SET action = $2 WHERE id = $1", row["id"], row["action"])
+
+
+async def test_a_phone_on_the_same_wifi_can_stay_signed_in_while_developing(client, monkeypatch):
+    """The phone threw the cookie away (https only, on a plain http address), so signing in led back to the sign-in page."""
+    from app.config import get_settings
+    from app.security import limiter
+
+    async def cookies(host):
+        limiter.reset()
+        r = await client().http.post("/api/v1/auth/login", headers={"x-forwarded-host": host},
+                                     json={"email": "nurse.abakpa@demo.careline.ng", "password": DEMO_PASSWORD, "portal": "hospital"})
+        assert r.status_code == 200
+        return ["Secure" in c for c in r.headers.get_list("set-cookie")]
+    monkeypatch.setattr(get_settings(), "env", "dev")
+    assert await cookies("172.20.10.3:3000") == [False, False]
+    assert await cookies("localhost:3000") == await cookies("careline.example.org") == await cookies("8.8.8.8") == [True, True]
+    monkeypatch.setattr(get_settings(), "env", "prod")
+    assert await cookies("172.20.10.3:3000") == [True, True]

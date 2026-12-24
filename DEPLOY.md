@@ -1,0 +1,36 @@
+# Putting CareLine online
+
+Four parts. Only the website can be reached from the internet.
+
+| Part | Where | Notes |
+|---|---|---|
+| Voice agent | LiveKit's server | `voice-agent/deploy.sh`. It has no address: it talks to the backend over a private line |
+| Backend | Railway service `backend` | `backend/Dockerfile`. One copy only, and it must not sleep: it starts the scheduled calls |
+| Database | Railway Postgres, named `Postgres` | The backend makes its own two restricted roles in it at the first start |
+| Website | Railway service `website` | Next.js. Passes `/api` on to the backend |
+
+## Steps
+
+1. `cd backend && uv run python scripts/live-settings.py` makes `backend/.env.live`: new keys, new passwords, and the LiveKit and
+   Twilio values from `.env`. It is never committed. **Keep a safe copy: without `CARELINE_DATA_KEYS` the patient records cannot be
+   read again.**
+2. Railway: a new project with a Postgres database and two empty services, `backend` and `website`.
+3. `backend`: all lines of `backend/.env.live` as variables, then upload the folder `backend/`. No public address.
+4. `website`: the variable `CARELINE_API_URL=http://backend.railway.internal:8000` **before** the upload (it is built in), then upload
+   the folder `frontend/`, then make a public address for it.
+5. Open the address. The demo nurse signs in with `CARELINE_DEMO_PASSWORD` from `.env.live`; Amaka signs in with the code from her
+   patient page. For yourself: `python -m app.cli create-admin --email … --name …` in the backend's shell.
+
+`CARELINE_ENV=prod` refuses to start with a development key, a test console, plain-text call logs or cookies without https.
+
+## SMS codes (optional)
+
+Twilio > Verify gives three values: Account SID, Auth Token, and the Verify Service SID (`VA…`). A free trial sends only to numbers that
+are verified there. To send to every patient the account must be upgraded and Twilio must approve its customer profile. Without SMS the
+clinic gives the code.
+
+## A phone line (optional)
+
+Needs a number of your own and a SIP trunk, so an upgraded Twilio account or another provider. Then `careline-phone setup` (see
+`voice-agent/README.md`), and in the backend `CARELINE_TELEPHONY=livekit` and `CARELINE_PHONE_NUMBER`. Only one backend at a time may have
+`CARELINE_TELEPHONY=livekit`: it answers the calls to that number. The demo patients still answer on their own page.

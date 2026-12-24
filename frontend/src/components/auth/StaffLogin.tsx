@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { Icon } from "@/components/ui/Icon";
@@ -9,6 +8,7 @@ import { call } from "@/lib/api/client-http";
 import { changePassword, mfaEnable, mfaSetup, verifyMfa } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
 import type { BLoginResult } from "@/lib/api/backend";
+import { openFresh } from "@/lib/openFresh";
 
 type Step = "credentials" | "setup" | "mfa" | "password";
 
@@ -43,7 +43,6 @@ export function StaffLogin({
   initialStep?: Step;
   portal?: "hospital" | "admin";
 }) {
-  const router = useRouter();
   const [step, setStep] = useState<Step>(initialStep ?? "credentials");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -51,10 +50,7 @@ export function StaffLogin({
   const [currentPw, setCurrentPw] = useState("");
   const [setup, setSetup] = useState<{ secret: string; otpauth_uri: string } | null>(null);
 
-  const finish = () => {
-    router.replace(next);
-    router.refresh();
-  };
+  const finish = () => openFresh(next);
 
   const attempt = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -111,7 +107,7 @@ export function StaffLogin({
                 setStep("setup");
               } else if (res.mfa_required) setStep("mfa");
               else if (res.must_change_password) setStep("password");
-              else finish();
+              else await finish();
             });
           }}
         >
@@ -140,7 +136,7 @@ export function StaffLogin({
             attempt(async () => {
               await mfaEnable(code);
               if (mustChange) setStep("password");
-              else finish();
+              else await finish();
             });
           }}
         >
@@ -165,7 +161,7 @@ export function StaffLogin({
             attempt(async () => {
               await verifyMfa(code);
               if (mustChange) setStep("password");
-              else finish();
+              else await finish();
             });
           }}
         >
@@ -190,7 +186,7 @@ export function StaffLogin({
             }
             attempt(async () => {
               await changePassword(current, pw);
-              finish();
+              await finish();
             });
           }}
         >
