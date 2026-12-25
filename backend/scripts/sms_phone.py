@@ -26,9 +26,10 @@ BACKEND = Path(__file__).resolve().parent.parent
 TO = re.compile(r"\+234[789]\d{9}")
 TEXT = re.compile(r"\d{6} is your CareLine code\. It works for \d{1,2} minutes\. Do not give it to anybody\.")
 AN_HOUR = 40
-SCRIPT = """on run {number, body}
+# "number" would be a word of AppleScript itself, and then nothing is ever sent (error -1750).
+SCRIPT = """on run {toNumber, theText}
   tell application "Messages"
-    send body to participant number of (first account whose service type is SMS)
+    send theText to participant toNumber of (first account whose service type is SMS)
   end tell
 end run"""
 

@@ -3,6 +3,8 @@
 import asyncio
 import importlib.util
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import httpx
@@ -86,6 +88,18 @@ async def test_only_our_mac_gets_the_codes(client, mac, monkeypatch):
     assert (await mac.ask("done", {"id": "x", "why": "could not send to +2348031230020"})).status_code == 422  # no number in our log
     monkeypatch.setattr(get_settings(), "sms_phone_token", "")
     assert (await mac.ask(token="")).status_code == 401 and sms.state is not None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="AppleScript is only on a Mac")
+def test_the_real_script_gets_the_number_and_the_text(monkeypatch):
+    """The real script on the real AppleScript, only without Messages: it gives back what it would have sent."""
+    lines = the_mac.SCRIPT.splitlines()
+    assert lines[1].strip() == 'tell application "Messages"' and lines[2].strip().startswith("send theText to participant toNumber of")
+    said = subprocess.run(["/usr/bin/osascript", "-", "+2348031230020", "123456 is"], capture_output=True, text=True, timeout=20,
+                          input="\n".join([lines[0], 'return toNumber & "/" & theText', lines[-1]]))
+    assert (said.returncode, said.stdout.strip()) == (0, "+2348031230020/123456 is"), said.stderr
+    monkeypatch.setattr(the_mac, "SCRIPT", 'error "no" number -1750')
+    assert the_mac.by_iphone("+2348031230020", "x") == "messages error -1750"
 
 
 def test_the_mac_sends_nothing_but_our_codes():
