@@ -78,8 +78,11 @@ async def ask(db: AsyncSession, request: Request, portal: str, phone: str, *, ne
         if today >= s.sms_codes_per_day:
             log.error("the limit of %s sign-in codes a day is reached (CARELINE_SMS_CODES_PER_DAY)", s.sms_codes_per_day)
             raise HTTPException(503, "We cannot send more codes today. Please try again tomorrow.")
+        lost = (await db.execute(select(MotherOtp.code_hash, MotherOtp.attempts).where(
+            MotherOtp.phone_index == idx, MotherOtp.created_at > _now() - timedelta(minutes=15))
+            .order_by(MotherOtp.created_at.desc()).limit(1))).first()
         try:
-            kept = await sms.send_code(phone)
+            kept = await sms.send_code(phone, lost.code_hash if lost and not lost.attempts else None)  # she never typed the last one
         except sms.SmsError as e:
             if e.code == sms.STILL_GOOD:
                 raise HTTPException(429, "We sent a code to this phone a moment ago. Wait a minute, then ask for a new one.") from None

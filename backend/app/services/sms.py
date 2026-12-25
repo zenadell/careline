@@ -148,14 +148,22 @@ async def _by_twilio(phone: str) -> str:
     return BY_TWILIO
 
 
-async def send_code(phone: str) -> str:
-    """She waits for this, so that her page can say at once if no SMS can go to her number. Returns what `code_is_right` needs."""
-    ways = [_by_our_iphone] if sms_phone.connected() else []
-    ways += [_by_our_android] if get_settings().android_sms_user else []
-    ways += [_by_verifynow] if get_settings().verifynow_token and phone.startswith("+234") else []
-    ways += [_by_twilio] if _has_verify() else []
+def _way_of(kept: str) -> str:
+    return "twilio" if kept == BY_TWILIO else "verifynow" if kept.startswith(BY_VERIFYNOW) else "ours"
+
+
+async def send_code(phone: str, lost: str | None = None) -> str:
+    """She waits for this, so that her page can say at once if no SMS can go to her number. Returns what `code_is_right` needs.
+    `lost`: what this returned for a code that never seems to have come. The way it went is now the last one to try: a service can say
+    that it has sent an SMS and the network still drops it."""
+    ways = [("ours", _by_our_iphone)] if sms_phone.connected() else []
+    ways += [("ours", _by_our_android)] if get_settings().android_sms_user else []
+    ways += [("verifynow", _by_verifynow)] if get_settings().verifynow_token and phone.startswith("+234") else []
+    ways += [("twilio", _by_twilio)] if _has_verify() else []
+    if lost:
+        ways.sort(key=lambda way: way[0] == _way_of(lost))
     why = SmsError("no SMS service is set")
-    for way in ways:
+    for name, way in ways:
         try:
             kept = await way(phone)
         except SmsError as e:
@@ -166,6 +174,7 @@ async def send_code(phone: str) -> str:
         else:
             state["sent"] += 1
             state["last_error"] = None
+            log.warning("a sign-in code to %s went by %s", mask_phone(phone), name)  # a warning, so that the live log shows it
             return kept
     raise why
 

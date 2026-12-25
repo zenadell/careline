@@ -102,6 +102,17 @@ async def test_any_number_gets_its_code_from_verifynow(client, twilio, verifynow
     assert "8031230010" not in caplog.text and CODE not in caplog.text
 
 
+async def test_a_code_that_never_came_goes_another_way_the_next_time(client, twilio, verifynow):
+    c, new = client(), {"phone": "+2348031230012", "new": True}
+    assert (await c.post(f"{M}/request", new, csrf=False)).status_code == 202
+    assert len(verifynow.sent) == 1 and twilio.asked == []
+    assert (await c.post(f"{M}/request", new, csrf=False)).status_code == 202  # "Send a new code": the first one was lost
+    assert len(verifynow.sent) == 1 and len(twilio.got("Verifications")) == 1
+    assert (await c.post(f"{M}/verify", {"phone": new["phone"], "code": "111111"}, csrf=False)).status_code == 400
+    twilio.down = True  # that one did come, so the usual order is back
+    assert (await c.post(f"{M}/request", new, csrf=False)).status_code == 202 and len(verifynow.sent) == 2
+
+
 async def test_when_verifynow_does_not_send(client, twilio, verifynow, monkeypatch, caplog):
     c, new = client(), {"phone": "+2348031230011", "new": True}
     verifynow.refuse = sms.STILL_GOOD  # the code she already has still works, so nothing else is sent
