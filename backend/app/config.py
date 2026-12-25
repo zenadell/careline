@@ -70,6 +70,8 @@ class Settings(BaseSettings):
     # Optional: real SMS through Twilio (services/sms.py). Without it nobody new can sign in to the mother's and the family's pages,
     # and alerts stay on the dashboard. The first three send sign-in codes. The sender (a number, a name or a messaging service)
     # is for alerts to the clinic.
+    sendchamp_key: str = ""  # SMS to every Nigerian number (services/sms.py). Used first when it is set
+    sendchamp_sender: str = "Sendchamp"  # their own name, which needs no approval. Ours once it is approved
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""
     twilio_verify_sid: str = ""

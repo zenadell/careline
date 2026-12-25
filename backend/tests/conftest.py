@@ -239,8 +239,10 @@ def twilio():
         yield stand_in
 
 
-async def by_sms(c, phone, portal="mother"):
-    """Signs in with a real-looking number, the way she or her family does it. Returns the answer to the right code."""
+async def by_sms(c, phone, portal="mother", *, new=False):
+    """Signs in with a real-looking number, the way she or her family does it. Returns the answer to the right code.
+    `new`: she is making her account."""
     with sms_sender():
-        assert (await c.post(f"/api/v1/{portal}/otp/request", {"phone": phone}, csrf=False)).status_code == 202
+        r = await c.post(f"/api/v1/{portal}/otp/request", {"phone": phone} | ({"new": True} if new else {}), csrf=False)
+        assert r.status_code == 202, r.text
         return await c.post(f"/api/v1/{portal}/otp/verify", {"phone": phone, "code": SMS_CODE}, csrf=False)

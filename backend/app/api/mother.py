@@ -28,7 +28,7 @@ from ..models import (
     User,
 )
 from ..rules.pregnancy import gestational_weeks
-from ..schemas import CallbackRequestIn, MotherProfileIn, OtpRequestIn, OtpVerifyIn, PhonePositionIn, PregnancyIn, RingIn, SignUpIn
+from ..schemas import CallbackRequestIn, MotherOtpRequestIn, MotherProfileIn, OtpVerifyIn, PhonePositionIn, PregnancyIn, RingIn, SignUpIn
 from ..security import Principal, clear_session_cookies, client_ip, limiter, mother
 from ..services import audit, call_settings, enrol, invite, nurse_calls, push, sign_in, webcall
 from ..services import help as getting_help
@@ -47,8 +47,8 @@ EMERGENCY_GUIDANCE = [
 
 
 @router.post("/otp/request", status_code=202)
-async def request_otp(body: OtpRequestIn, request: Request, db: AsyncSession = Depends(get_db, scope="function")):
-    return await sign_in.ask(db, request, body.phone)
+async def request_otp(body: MotherOtpRequestIn, request: Request, db: AsyncSession = Depends(get_db, scope="function")):
+    return await sign_in.ask(db, request, "mother", body.phone, new=body.new)
 
 
 @router.post("/otp/verify")

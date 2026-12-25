@@ -1,8 +1,11 @@
 """Signing in with a phone number, for a mother and for the person CareLine rings when she needs help.
 
 They type their number, a code comes to that phone by SMS, and they type the code. Nobody else ever sees a code: not the clinic, and no
-page shows it. The code only proves whose phone it is. A mother whose number is new then makes her own account (services/enrol.py) with
-the proof she gets here, and does not need a second code.
+page shows it. The code only proves whose phone it is.
+
+Signing in is for numbers that have an account. Any other number is told so before a code is sent, and she makes her account first
+(services/enrol.py): the form, then the code, whose proof makes the account and signs her in. So anybody who types a number can learn that
+it is registered, though never whose it is or why. The limits below keep people from trying many.
 
 No SMS can reach the made-up demo numbers (+234 800 000 0xxx). On a server they open with CARELINE_DEMO_CODE, which only the people who
 show CareLine know. Outside production without that setting, the answer carries a new code, for the tests and the test console."""
@@ -48,10 +51,20 @@ def proves(proof: str, phone: str) -> bool:
     return until.isdigit() and int(until) > time.time() and constant_time_equals(proof, _proof(phone_index(phone), int(until)))
 
 
-async def ask(db: AsyncSession, request: Request, phone: str) -> dict:
-    """Any number gets a code, so this never tells who is registered. That is only said to the one who holds the phone."""
+NOT_REGISTERED = {
+    "mother": "This number is not registered on CareLine. Create your account first.",
+    "family": "This number is not registered on CareLine. The mother has to name it as her contact first. Or ask her to send you her link."}
+
+
+async def ask(db: AsyncSession, request: Request, portal: str, phone: str, *, new: bool = False) -> dict:
+    """`new`: she is making her account."""
     s, idx = get_settings(), phone_index(phone)
     limiter.check(f"otp-ip:{client_ip(request)}", 10, 600)
+    known = await is_known(db, portal, idx)
+    if not known and not new:
+        raise HTTPException(404, NOT_REGISTERED[portal])
+    if known and new:
+        raise HTTPException(409, "This number already has an account. Sign in with it.")
     limiter.check(f"otp-phone:{idx}", 3, 600)
     demo = sms.is_demo_number(phone)
     if demo and s.is_prod and not s.demo_code:
@@ -61,20 +74,25 @@ async def ask(db: AsyncSession, request: Request, phone: str) -> dict:
             log.error("somebody wants to sign in, but no SMS sender is set (CARELINE_TWILIO_*)")
             raise HTTPException(503, "We cannot send codes by SMS just now. Please try again later.")
         today = (await db.execute(select(func.count()).select_from(MotherOtp).where(
-            MotherOtp.code_hash == sms.BY_TWILIO, MotherOtp.created_at > _now() - timedelta(days=1)))).scalar_one()
+            MotherOtp.created_at > _now() - timedelta(days=1)))).scalar_one()
         if today >= s.sms_codes_per_day:
             log.error("the limit of %s sign-in codes a day is reached (CARELINE_SMS_CODES_PER_DAY)", s.sms_codes_per_day)
             raise HTTPException(503, "We cannot send more codes today. Please try again tomorrow.")
+        code = new_otp()
         try:
-            await sms.send_code(phone)
+            kept = await sms.send_code(phone, code)
         except sms.SmsError as e:
             log.error("no sign-in code to %s: %s", mask_phone(phone), e)
             if e.code == sms.TOO_MANY:
                 raise HTTPException(429, "This phone was sent too many codes. Wait ten minutes, then try again.") from None
+            if e.code in sms.NOT_THIS_NUMBER:
+                raise HTTPException(503, "Your number is fine, but we cannot send an SMS to it yet. That is our fault, not yours.") from None
             raise HTTPException(502, "We could not send an SMS to this number. Check the number and try again.") from None
     await db.execute(update(MotherOtp).where(MotherOtp.phone_index == idx, MotherOtp.consumed_at.is_(None)).values(consumed_at=_now()))
-    code = s.demo_code or new_otp() if demo else ""
-    db.add(MotherOtp(phone_index=idx, code_hash=hash_token(code) if demo else sms.BY_TWILIO,
+    if demo:
+        code = s.demo_code or new_otp()
+        kept = hash_token(code)
+    db.add(MotherOtp(phone_index=idx, code_hash=kept,
                      expires_at=_now() + timedelta(minutes=s.otp_ttl_minutes)))
     out = {"by_sms": not demo, "message": "This is a demo number, so no SMS is sent. Type the demo code." if demo else
            "We sent a 6-digit code to your phone by SMS."}
@@ -94,8 +112,7 @@ async def check(db: AsyncSession, request: Request, response: Response, portal: 
             RETURNING id, code_hash"""), {"i": idx, "tries": TRIES})).first()
     if row is None:
         raise HTTPException(400, "This code has expired or was tried too often. Ask for a new one.")
-    by_sms = row.code_hash == sms.BY_TWILIO
-    if by_sms:
+    if row.code_hash == sms.BY_TWILIO:
         try:
             ok = await sms.code_is_right(phone, code)
         except sms.SmsError as e:
@@ -112,7 +129,7 @@ async def check(db: AsyncSession, request: Request, response: Response, portal: 
         if portal == "family":
             raise HTTPException(404, "No mother has given this number as her contact yet. Ask her to add you, then sign in again.")
         return {"ok": True, "account": False, "proof": _proof(idx, int(time.time()) + PROOF_LASTS)}
-    if by_sms and portal == "mother":
+    if portal == "mother" and not sms.is_demo_number(phone):
         await _it_is_her_phone(db, idx)
     if portal == "family":
         await db.execute(text("SELECT family_joined(:i)"), {"i": idx})

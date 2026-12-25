@@ -19,24 +19,29 @@ const EMPTY: Details = { full_name: "", clinic_id: "", contact_name: "", relatio
 const mobile = (phone: string) => /^(?:234)?0?([789]\d{9})$/.exec(phone.replace(/\D/g, ""))?.[1] ?? "";
 const NO_NUMBER = "Type your whole number, like 0803 123 4567.";
 
+/** The number she typed goes with her from signing in to making an account, and back. Never in the address of the page. */
+const typed = { phone: "" };
+
 /**
- * Signing in with a phone number and the code that comes to it by SMS, for mothers and for their family. A mother can also make her
- * own account: first the form, then the code. If she signs in with a number that has no account yet, she fills in the form after the code.
+ * Signing in with a phone number and the code that comes to it by SMS, for mothers and for their family. Only a number that has an account
+ * can sign in. A mother makes hers on the sign-up page (`isNew`): first the form, then the code, and she is signed in.
  */
 export function MotherLogin({ next, reason, portal = "mother", isNew = false }: { next: string; reason?: string; portal?: PhonePortal; isNew?: boolean }) {
   useStraightIn(portal);
   const [step, setStep] = useState<"start" | "code" | "details">("start");
-  const [phone, setPhone] = useState("");
+  const [phone, setPhone] = useState(() => (portal === "mother" ? typed.phone : ""));
   const [details, setDetails] = useState(EMPTY);
   const [sent, setSent] = useState({ message: "", at: 0 });
   const [code, setCode] = useState("");
   const [proof, setProof] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [elsewhere, setElsewhere] = useState(false); // this number belongs on the other page: signing in, or making an account
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     setError(null);
+    setElsewhere(false);
     try {
       await fn();
     } catch (e) {
@@ -50,7 +55,11 @@ export function MotherLogin({ next, reason, portal = "mother", isNew = false }: 
     run(async () => {
       if (!mobile(phone)) throw new ApiError(422, NO_NUMBER);
       if (isNew) check(details, phone);
-      const res = await requestOtp(portal, phone.trim());
+      typed.phone = phone;
+      const res = await requestOtp(portal, phone.trim(), isNew).catch((e) => {
+        setElsewhere(portal === "mother" && e instanceof ApiError && e.status === (isNew ? 409 : 404));
+        throw e;
+      });
       setCode("");
       setSent({ message: res.message, at: Date.now() });
       setStep("code");
@@ -74,6 +83,7 @@ export function MotherLogin({ next, reason, portal = "mother", isNew = false }: 
       if (isNew) await makeAccount(res.proof);
     });
 
+  const other = isNew ? "/mother/login" : "/mother/signup";
   const slide = { initial: { opacity: 0, x: 16 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: -16 }, className: "flex flex-col gap-4" };
   const phoneField = (
     <AuthField
@@ -95,6 +105,11 @@ export function MotherLogin({ next, reason, portal = "mother", isNew = false }: 
       {(error || (reason && step === "start")) && (
         <p role="alert" ref={(el) => { if (error) el?.scrollIntoView({ block: "center" }); }} className={`p-3 rounded-2xl text-body-md ${error ? "bg-critical-container text-on-critical-container" : "bg-rose-soft text-dark-wine"}`}>
           {error ?? reason}
+          {error && elsewhere && (
+            <Link href={other} className="mt-3 flex min-h-11 items-center justify-center rounded-xl bg-primary px-4 font-label text-label-md text-on-primary">
+              {isNew ? "Sign in" : "Create my account"}
+            </Link>
+          )}
         </p>
       )}
       <AnimatePresence mode="wait" initial={false}>
@@ -105,7 +120,7 @@ export function MotherLogin({ next, reason, portal = "mother", isNew = false }: 
             {portal === "mother" && (
               <p className="text-body-md text-text-secondary text-center">
                 {isNew ? "Already have an account? " : "New to CareLine? "}
-                <Link href={isNew ? "/mother/login" : "/mother/signup"} className="font-semibold text-primary underline-offset-4 hover:underline">
+                <Link href={other} onClick={() => { typed.phone = phone; }} className="font-semibold text-primary underline-offset-4 hover:underline">
                   {isNew ? "Sign in" : "Create your account"}
                 </Link>
               </p>
@@ -152,7 +167,6 @@ export function MotherLogin({ next, reason, portal = "mother", isNew = false }: 
               });
             }}
           >
-            {!isNew && <p className="text-body-md text-on-surface">Your number is confirmed. It has no account yet, so tell us who you are.</p>}
             <DetailFields value={details} onChange={setDetails} />
             <AuthButton busy={busy} icon="arrow_forward">{busy ? "One moment…" : "Create my account"}</AuthButton>
           </motion.form>

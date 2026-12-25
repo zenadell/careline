@@ -24,7 +24,7 @@ KIND = "family_alert"
 
 @router.post("/otp/request", status_code=202)
 async def request_code(body: OtpRequestIn, request: Request, db: AsyncSession = Depends(get_db, scope="function")):
-    return await sign_in.ask(db, request, body.phone)
+    return await sign_in.ask(db, request, "family", body.phone)
 
 
 @router.post("/otp/verify")

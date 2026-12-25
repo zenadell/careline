@@ -276,8 +276,8 @@ async def test_the_call_rings_on_her_husbands_own_screen(nurse, client, voice):
     await family_call(nurse, pid)
     assert (await he.get("/api/v1/family/call")).json() == {"ringing": True, "about": "Screen"}
     # Her own page does not ring, and his number does not open her page.
-    assert (await by_sms(stranger, family)).json()["account"] is False
-    assert (await by_sms(stranger, "+2348035579999", "family")).status_code == 404
+    assert (await stranger.post("/api/v1/mother/otp/request", {"phone": family}, csrf=False)).status_code == 404
+    assert (await stranger.post("/api/v1/family/otp/request", {"phone": "+2348035579999"}, csrf=False)).status_code == 404
     assert (await he.get("/api/v1/mother/me")).status_code == 401
     assert (await he.post("/api/v1/family/call/decline")).status_code == 200  # he cannot talk: the nurses know at once
     assert (await alert_of(nurse, call))["take_over_at"]

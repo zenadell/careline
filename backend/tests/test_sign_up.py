@@ -17,14 +17,14 @@ async def clinic(c, name="Abakpa"):
 
 
 async def sign_up(c, number, name="Ngozi Eze", **changes):
-    proof = (await by_sms(c, number)).json().get("proof", "")
+    proof = (await by_sms(c, number, new=True)).json().get("proof", "")
     body = {"phone": number, "proof": proof, "full_name": name, "clinic_id": await clinic(c), "contact": HUSBAND, "agrees": True}
     return await c.post(f"{M}/signup", body | changes, csrf=False)
 
 
 async def test_she_makes_her_own_account_without_the_clinic(client, nurse, other_nurse):
     phone, c = "+2348035558002", client()
-    first = (await by_sms(c, phone)).json()
+    first = (await by_sms(c, phone, new=True)).json()
     assert first["account"] is False and (await c.get(f"{M}/me")).status_code == 401  # the code alone opens nothing yet
     r = await c.post(f"{M}/signup", {"phone": phone, "proof": first["proof"], "full_name": "  Ngozi   Eze ", "clinic_id": await clinic(c),
                                      "contact": HUSBAND, "agrees": True}, csrf=False)
@@ -71,15 +71,30 @@ async def test_what_the_form_does_not_take(client, wrong):
 
 async def test_two_taps_make_one_account(client, nurse):
     c, phone = client(), "+2348035558011"
-    proof = (await by_sms(c, phone)).json()["proof"]
+    proof = (await by_sms(c, phone, new=True)).json()["proof"]
     body = {"phone": phone, "proof": proof, "full_name": "Twice Tapped", "clinic_id": await clinic(c), "contact": HUSBAND, "agrees": True}
     assert [(await c.post(f"{M}/signup", body, csrf=False)).status_code for _ in range(2)] == [201, 201]
     assert len([x for x in (await nurse.get(f"{H}/patients", params={"q": "Twice Tapped"})).json()]) == 1
 
 
+async def test_only_a_registered_number_signs_in(client, twilio):
+    """A number without an account is told so at once, and no SMS is spent on it. Once she has made her account, it signs in."""
+    c, phone = client(), "+2348035558012"
+    r = await c.post(f"{M}/otp/request", {"phone": phone}, csrf=False)
+    assert r.status_code == 404 and "not registered" in r.json()["detail"] and twilio.asked == []
+    r = await c.post("/api/v1/family/otp/request", {"phone": phone}, csrf=False)
+    assert r.status_code == 404 and "not registered" in r.json()["detail"] and twilio.asked == []
+    assert (await sign_up(c, phone, "Now Registered")).status_code == 201
+    assert (await by_sms(client(), phone)).json() == {"ok": True, "account": True}
+    # And the other way round: her account is not made twice.
+    r = await client().post(f"{M}/otp/request", {"phone": phone, "new": True}, csrf=False)
+    assert r.status_code == 409 and "already has an account" in r.json()["detail"] and twilio.asked == []
+
+
 async def test_a_mother_her_clinic_registered_just_signs_in(client, nurse):
     """Amaka's record is there already: the form does not make a second one."""
     c = client()
+    assert (await c.post(f"{M}/otp/request", {"phone": "+2348000000001", "new": True}, csrf=False)).status_code == 409
     code = (await c.post(f"{M}/otp/request", {"phone": "+2348000000001"}, csrf=False)).json()["dev_code"]
     assert (await c.post(f"{M}/otp/verify", {"phone": "+2348000000001", "code": code}, csrf=False)).json() == {"ok": True, "account": True}
 
@@ -127,7 +142,7 @@ async def test_a_demo_number_can_show_the_sign_up_on_stage(client, twilio, monke
     s, phone, c = get_settings(), "+2348000000777", client()
     monkeypatch.setattr(s, "env", "prod")
     monkeypatch.setattr(s, "demo_code", "246810")
-    await c.post(f"{M}/otp/request", {"phone": phone}, csrf=False)
+    await c.post(f"{M}/otp/request", {"phone": phone, "new": True}, csrf=False)
     proof = (await c.post(f"{M}/otp/verify", {"phone": phone, "code": "246810"}, csrf=False)).json()["proof"]
     r = await c.post(f"{M}/signup", {"phone": phone, "proof": proof, "full_name": "Stage Mother", "clinic_id": await clinic(c),
                                      "contact": HUSBAND, "agrees": True}, csrf=False)

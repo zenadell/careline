@@ -286,6 +286,10 @@ class OtpRequestIn(Strict):
         return _phone(v)
 
 
+class MotherOtpRequestIn(OtpRequestIn):
+    new: bool = False  # she is making her account
+
+
 class OtpVerifyIn(OtpRequestIn):
     code: str = Field(pattern=r"^\d{6}$")
 

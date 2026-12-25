@@ -49,7 +49,9 @@ export const registerFacility = (input: FacilitySignupInput) => call<unknown>("P
 /* ---------- Signing in with a phone number: the mother, and the person CareLine rings for her ---------- */
 
 export type PhonePortal = "mother" | "family";
-export const requestOtp = (portal: PhonePortal, phone: string) => call<{ message: string; by_sms: boolean }>("POST", `/${portal}/otp/request`, { phone });
+/** Signing in: 404 when the number has no account. `isNew`, a mother who makes her account: 409 when it already has one. */
+export const requestOtp = (portal: PhonePortal, phone: string, isNew = false) =>
+  call<{ message: string; by_sms: boolean }>("POST", `/${portal}/otp/request`, isNew ? { phone, new: true } : { phone });
 /** `account: false`: the code was right, but nobody has an account with this number yet. The proof makes one, without a second code. */
 export const verifyOtp = (portal: PhonePortal, phone: string, code: string) =>
   call<{ account: true } | { account: false; proof: string }>("POST", `/${portal}/otp/verify`, { phone, code });

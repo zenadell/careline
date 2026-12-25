@@ -1,5 +1,9 @@
 """Real SMS (services/sms.py), with a stand-in for Twilio: nothing leaves this computer."""
 
+import json
+import re
+
+import httpx
 import pytest
 
 from app.config import Settings, get_settings
@@ -31,27 +35,79 @@ async def test_her_code_comes_by_sms_and_never_on_the_screen(nurse, client, twil
     assert (await client().post(f"{M}/verify", {"phone": PHONE, "code": CODE}, csrf=False)).status_code == 400
 
 
-async def test_the_answer_never_tells_who_is_registered(nurse, client, twilio):
-    await nurse.post("/api/v1/hospital/patients", new_patient_body(full_name="Known Mother", phone="+2348031230001"))
+NEW = {"phone": "+2348031230009", "new": True}  # she is making her account
+
+
+async def test_nobody_can_try_many_numbers(client):
+    """Signing in says whether a number is registered, so one place may only ask a few times."""
     c = client()
-    known, unknown = [await c.post(f"{M}/request", {"phone": p}, csrf=False) for p in ("08031230001", "08099990000")]
-    assert known.status_code == unknown.status_code == 202 and known.json() == unknown.json()
-    assert len(twilio.got("Verifications")) == 2
+    said = [(await c.post(f"{M}/request", {"phone": f"+23480999900{n:02d}"}, csrf=False)).status_code for n in range(12)]
+    assert said == [404] * 10 + [429] * 2
 
 
 async def test_she_is_told_when_no_sms_can_go_out(client, twilio, caplog, monkeypatch):
-    c = client()
+    c, phone = client(), NEW["phone"]
     twilio.down = True
-    r = await c.post(f"{M}/request", {"phone": PHONE}, csrf=False)
-    assert r.status_code == 502 and "could not send" in r.json()["detail"]
-    assert sms.state["last_error"] == "Twilio error 21608" and PHONE not in caplog.text and PHONE not in r.text
+    r = await c.post(f"{M}/request", NEW, csrf=False)
+    assert r.status_code == 503 and "Your number is fine" in r.json()["detail"]  # Twilio's free account, not her mistake
+    assert sms.state["last_error"] == "Twilio error 21608" and phone not in caplog.text and phone not in r.text
     twilio.down = False
     monkeypatch.setattr(get_settings(), "sms_codes_per_day", 0)
-    r = await c.post(f"{M}/request", {"phone": PHONE}, csrf=False)
+    r = await c.post(f"{M}/request", NEW, csrf=False)
     assert r.status_code == 503 and "today" in r.json()["detail"]
     monkeypatch.setattr(get_settings(), "twilio_auth_token", "")
-    r = await c.post(f"{M}/request", {"phone": PHONE}, csrf=False)
+    r = await c.post(f"{M}/request", NEW, csrf=False)
     assert r.status_code == 503 and "clinic" not in r.json()["detail"]  # nobody is sent to the clinic for a code
+
+
+class Sendchamp:
+    """The stand-in for the Nigerian SMS service. What it does not take goes on to Twilio's stand-in."""
+
+    def __init__(self, twilio):
+        self.twilio, self.got, self.answer = twilio, [], httpx.Response(200, json={"status": "success", "message": "processing"})
+
+    def __call__(self, request):
+        if request.url.host != "api.sendchamp.com":
+            return self.twilio(request)
+        assert request.headers["authorization"] == "Bearer sc-test" and request.url.path == "/api/v1/sms/send"
+        self.got.append(json.loads(request.content))
+        return self.answer
+
+
+@pytest.fixture
+def sendchamp(twilio, monkeypatch):
+    monkeypatch.setattr(get_settings(), "sendchamp_key", "sc-test")
+    service = Sendchamp(twilio)
+    monkeypatch.setattr(sms, "transport", httpx.MockTransport(service))
+    return service
+
+
+async def test_any_nigerian_number_gets_its_code_from_sendchamp(client, twilio, sendchamp, owner_db, caplog):
+    c, phone = client(), "+2348031230010"
+    r = await c.post(f"{M}/request", {"phone": phone, "new": True}, csrf=False)
+    assert r.status_code == 202 and "dev_code" not in r.json() and twilio.asked == []
+    [message] = sendchamp.got
+    assert message["to"] == ["2348031230010"] and message["route"] == "dnd" and message["sender_name"] == "Sendchamp"
+    code = re.match(r"\d{6}", message["message"]).group()
+    assert code not in caplog.text and code not in r.text
+    kept = await owner_db.fetchval("SELECT code_hash FROM mother_otps ORDER BY created_at DESC LIMIT 1")
+    assert code not in kept and kept != sms.BY_TWILIO  # only its hash is kept
+    wrong = "111111" if code != "111111" else "222222"
+    assert (await c.post(f"{M}/verify", {"phone": phone, "code": wrong}, csrf=False)).status_code == 400
+    ok = await c.post(f"{M}/verify", {"phone": phone, "code": code}, csrf=False)
+    assert ok.json()["account"] is False and ok.json()["proof"]
+    assert (await c.post(f"{M}/verify", {"phone": phone, "code": code}, csrf=False)).status_code == 400  # once
+
+
+async def test_twilio_sends_when_sendchamp_does_not(client, twilio, sendchamp, monkeypatch, caplog):
+    c, phone = client(), "+2348031230011"
+    sendchamp.answer = httpx.Response(403, json={"code": 403, "error": "insufficient funds", "status": "error"})
+    assert (await c.post(f"{M}/request", {"phone": phone, "new": True}, csrf=False)).status_code == 202
+    assert len(twilio.got("Verifications")) == 1 and "no money left" in caplog.text and phone not in caplog.text
+    assert (await c.post(f"{M}/verify", {"phone": phone, "code": CODE}, csrf=False)).json()["account"] is False
+    monkeypatch.setattr(get_settings(), "twilio_verify_sid", "")
+    r = await c.post(f"{M}/request", {"phone": phone, "new": True}, csrf=False)
+    assert r.status_code == 502 and sms.state["last_error"] == "Sendchamp: no money left"
 
 
 async def test_demo_numbers_cost_nothing_and_open_with_the_demo_code(client, twilio, monkeypatch):
@@ -67,8 +123,8 @@ async def test_demo_numbers_cost_nothing_and_open_with_the_demo_code(client, twi
     assert (await c.post(f"{M}/verify", {"phone": amaka, "code": "246810"}, csrf=False)).status_code == 200
     assert twilio.asked == []
     # It opens made-up numbers only, never a real one.
-    await c.post(f"{M}/request", {"phone": PHONE}, csrf=False)
-    assert (await c.post(f"{M}/verify", {"phone": PHONE, "code": "246810"}, csrf=False)).status_code == 400
+    assert (await c.post(f"{M}/request", NEW, csrf=False)).status_code == 202
+    assert (await c.post(f"{M}/verify", {"phone": NEW["phone"], "code": "246810"}, csrf=False)).status_code == 400
 
 
 @pytest.mark.parametrize("down, status", [(False, "sent"), (True, "failed")])

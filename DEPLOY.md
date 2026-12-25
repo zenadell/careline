@@ -41,12 +41,12 @@ Set a secret with `railway variable set NAME --stdin --service backend`, so that
 
 ## SMS codes (needed for real mothers)
 
-A mother makes her account and signs in with a code sent to her phone. Twilio Verify sends it, and three values connect it: Account SID,
-Auth Token, and the Verify Service SID (`VA…`). No phone number has to be bought for it.
+A mother makes her account and signs in with a code sent to her phone. One of these services sends it:
 
-- **Free trial:** use the ready-made service on the page "Try out Verify". 40 codes, and only to numbers confirmed at Twilio
-  (the number used to sign up is confirmed already). Good enough to show it on a real phone.
-- **For everybody:** the account must be upgraded. Then allow only Nigeria in Verify > Settings > Geo permissions.
+- **Sendchamp** (sendchamp.com, Nigerian, paid in naira) sends to every Nigerian number, so this is the one for real mothers. One value
+  connects it: `CARELINE_SENDCHAMP_KEY`, the public access key from its settings page. It also sends the red alerts to the clinics.
+- **Twilio Verify** is used when Sendchamp is not set or does not take the message. Three values: Account SID, Auth Token, and the Verify
+  Service SID (`VA…`). A free trial sends 40 codes, **only to numbers confirmed at Twilio**; for everybody the account must be upgraded.
 
 Her family needs no code: she sends them a link from her own phone.
 

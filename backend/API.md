@@ -121,12 +121,13 @@ Facility sign-up (public): `POST /api/v1/hospitals/register` creates a *pending*
 
 ## Mother portal: `/api/v1/mother/...` (optional)
 
-**Signing in and signing up** use the same code, sent to her own phone by SMS (Twilio Verify makes, sends and checks it):
+**Signing in and signing up** use the same code, sent to her own phone by SMS:
 
-1. `POST /otp/request {phone}` → 202. The answer is the same whether or not the number has an account. 503: no SMS sender is
-   connected; 502: the SMS could not be sent to this number; 429: too many codes.
-2. `POST /otp/verify {phone, code}` → `{account: true}` and she is signed in for 30 days, or `{account: false, proof}`: the code was
-   right, but nobody has an account with this number. The `proof` is good for 20 minutes and only for this number.
+1. `POST /otp/request {phone}` signs in → 202, or 404 when this number is not registered (no code is sent; show her the way to the
+   sign-up). `{phone, new: true}` signs up → 202, or 409 when the number already has an account (show her the way to the sign-in).
+   503: no SMS service can send to this number just now; 502: the SMS was not accepted; 429: too many tries.
+2. `POST /otp/verify {phone, code}` → `{account: true}` and she is signed in for 30 days, or, when she signs up, `{account: false, proof}`.
+   The `proof` is good for 20 minutes and only for this number.
 3. `POST /signup {phone, proof, full_name, clinic_id, contact: {name, relationship, phone}, agrees: true}` → 201 and signed in.
    `GET /clinics` lists the clinics she can choose from. A nurse of that clinic sees her at the top of the patient list.
 4. `POST /pregnancy {kind: "due" | "period" | "born", day}`: she says it once; her visits and calls are planned from it.
@@ -157,7 +158,7 @@ another one who gave the same number. `GET /mother/me` has `contact: {first_name
 `{endpoint, p256dh, auth, show}` turns it on for this sign-in (`show`: send one notification now), `DELETE` turns it off. While a call rings, the
 phone gets `{kind: "ringing", portal}` every 7 seconds, then `missed` or `answered`. Nothing about the patient is in it.
 Or they sign in with the number she gave, and the SMS code: `POST /otp/request`,
-`POST /otp/verify` (404 when nobody named this number), `POST /logout`; `GET /me` (who they are the contact for, nothing medical); `GET /call`,
+`POST /otp/verify` (the first says 404 when nobody named this number), `POST /logout`; `GET /me` (who they are the contact for, nothing medical); `GET /call`,
 `POST /call/answer`, `POST /call/decline`. Own cookies, so the clinic, the mother and the family can be open in one browser.
 
 ## Not for the frontend
