@@ -93,10 +93,11 @@ def verifynow(twilio, monkeypatch):
 
 async def test_any_number_gets_its_code_from_verifynow(client, twilio, verifynow, caplog):
     caplog.set_level("DEBUG")
+    twilio.down = True
     c, phone = client(), "+2348031230010"
     r = await c.post(f"{M}/request", {"phone": phone, "new": True}, csrf=False)
     assert r.status_code == 202 and "dev_code" not in r.json()
-    assert verifynow.sent == ["8031230010"] and twilio.asked == []
+    assert verifynow.sent == ["8031230010"]
     assert (await c.post(f"{M}/verify", {"phone": phone, "code": "111111"}, csrf=False)).status_code == 400
     ok = await c.post(f"{M}/verify", {"phone": phone, "code": CODE}, csrf=False)
     assert ok.json()["account"] is False and ok.json()["proof"]
@@ -107,24 +108,50 @@ async def test_any_number_gets_its_code_from_verifynow(client, twilio, verifynow
 async def test_a_code_that_never_came_goes_another_way_the_next_time(client, twilio, verifynow):
     c, new = client(), {"phone": "+2348031230012", "new": True}
     assert (await c.post(f"{M}/request", new, csrf=False)).status_code == 202
-    assert len(verifynow.sent) == 1 and twilio.asked == []
+    assert len(twilio.got("Verifications")) == 1 and verifynow.sent == []
     assert (await c.post(f"{M}/request", new, csrf=False)).status_code == 202  # "Send a new code": the first one was lost
-    assert len(verifynow.sent) == 1 and len(twilio.got("Verifications")) == 1
+    assert len(twilio.got("Verifications")) == 1 and len(verifynow.sent) == 1
     assert (await c.post(f"{M}/verify", {"phone": new["phone"], "code": "111111"}, csrf=False)).status_code == 400
-    twilio.down = True  # that one did come, so the usual order is back
-    assert (await c.post(f"{M}/request", new, csrf=False)).status_code == 202 and len(verifynow.sent) == 2
+    assert (await c.post(f"{M}/request", new, csrf=False)).status_code == 202  # that one did come: the usual order is back
+    assert len(twilio.got("Verifications")) == 2 and len(verifynow.sent) == 1
 
 
-async def test_when_verifynow_does_not_send(client, twilio, verifynow, monkeypatch, caplog):
+async def test_when_verifynow_does_not_send(client, twilio, verifynow, caplog):
     c, new = client(), {"phone": "+2348031230011", "new": True}
+    twilio.down = True
     verifynow.refuse = sms.STILL_GOOD  # the code she already has still works, so nothing else is sent
     r = await c.post(f"{M}/request", new, csrf=False)
-    assert r.status_code == 429 and "a moment ago" in r.json()["detail"] and twilio.asked == []
+    assert r.status_code == 429 and "a moment ago" in r.json()["detail"]
     verifynow.refuse = 501
-    assert (await c.post(f"{M}/request", new, csrf=False)).status_code == 202  # Twilio does it instead
-    assert len(twilio.got("Verifications")) == 1 and "VerifyNow error 501" in caplog.text and "8031230011" not in caplog.text
-    monkeypatch.setattr(get_settings(), "twilio_verify_sid", "")
     assert (await c.post(f"{M}/request", new, csrf=False)).status_code == 502 and sms.state["last_error"] == "VerifyNow error 501"
+    assert "VerifyNow error 501" in caplog.text and "8031230011" not in caplog.text
+
+
+@pytest.mark.parametrize("answer, sent_by", [
+    ({"response": {"status": "SUCCESS", "totalsent": 1, "cost": 2}}, "ebulksms"), ({"response": {"status": "INSUFFICIENT_CREDIT"}}, "twilio"),
+    ({"response": {"status": "SUCCESS", "totalsent": 0, "cost": 0}}, "twilio"), (None, "twilio")])
+async def test_ebulksms_sends_to_any_nigerian_number(client, twilio, monkeypatch, caplog, answer, sent_by):
+    s, got = get_settings(), []
+
+    def company(request):
+        if request.url.host != "api.ebulksms.com":
+            return twilio(request)
+        assert request.method == "POST" and request.url.path == "/sendsms.json" and request.headers["content-type"] == "application/json"
+        got.append(json.loads(request.content)["SMS"])
+        return httpx.Response(200, json=answer) if answer else httpx.Response(500, text="server error")
+
+    monkeypatch.setattr(s, "ebulksms_user", "owner@example.com")
+    monkeypatch.setattr(s, "ebulksms_key", "eb-key")
+    monkeypatch.setattr(sms, "transport", httpx.MockTransport(company))
+    c, phone = client(), "+2348031230040"
+    assert (await c.post(f"{M}/request", {"phone": phone, "new": True}, csrf=False)).status_code == 202
+    assert len(twilio.got("Verifications")) == (sent_by == "twilio") and "8031230040" not in caplog.text and "eb-key" not in caplog.text
+    [asked] = got
+    text = asked["message"]["messagetext"]
+    assert asked["auth"] == {"username": "owner@example.com", "apikey": "eb-key"} and asked["dndsender"] == "1"
+    assert asked["recipients"]["gsm"][0]["msidn"] == "2348031230040" and asked["message"]["sender"] == "CareLine" and len(text) <= 160
+    if sent_by == "ebulksms":
+        assert (await c.post(f"{M}/verify", {"phone": phone, "code": text[:6]}, csrf=False)).json()["proof"]
 
 
 async def test_demo_numbers_cost_nothing_and_open_with_the_demo_code(client, twilio, monkeypatch):

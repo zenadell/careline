@@ -3,8 +3,9 @@
 Sign-in codes, the first way that works:
 1. Our own Android phone (CARELINE_ANDROID_SMS_USER, _PASSWORD) with the free app SMS Gateway: every number, without any computer.
    Here we make the code and keep its hash.
-2. Message Central VerifyNow (CARELINE_VERIFYNOW_TOKEN). It accepts every number, but on 25 Dec 2026 none of its codes arrived in Nigeria.
-3. Twilio Verify (CARELINE_TWILIO_*). A free account sends only to numbers that were confirmed there, so it cannot serve mothers who sign up.
+2. eBulkSMS (CARELINE_EBULKSMS_USER, _KEY), a Nigerian company: every Nigerian number. Here too the code is ours.
+3. Twilio Verify (CARELINE_TWILIO_*). A free account sends only to numbers that were confirmed there, and says so at once for the others.
+4. Message Central VerifyNow (CARELINE_VERIFYNOW_TOKEN). The last one: it accepts every number, but on 25 Dec 2026 none of its codes arrived.
 The last two make the code, send it and check it, so we never hold it.
 Alerts to the clinic are ordinary messages through Twilio and also need a sender (CARELINE_TWILIO_FROM)."""
 
@@ -51,7 +52,7 @@ def _has_verify() -> bool:
 
 def can_send_codes() -> bool:
     s = get_settings()
-    return bool(s.android_sms_user or s.verifynow_token) or _has_verify()
+    return bool(s.android_sms_user or s.ebulksms_key or s.verifynow_token) or _has_verify()
 
 
 def is_demo_number(phone: str | None) -> bool:
@@ -131,6 +132,23 @@ async def _by_our_android(phone: str) -> str:
     raise SmsError("our Android phone is off")
 
 
+async def _by_ebulksms(phone: str) -> str:
+    s, (text, kept) = get_settings(), _our_code()
+    message = {"SMS": {"auth": {"username": s.ebulksms_user, "apikey": s.ebulksms_key},
+                       "message": {"sender": "CareLine", "messagetext": text, "flash": "0"},
+                       "recipients": {"gsm": [{"msidn": phone.removeprefix("+"), "msgid": uuid.uuid4().hex}]},
+                       "dndsender": "1"}}  # also to numbers on the Do Not Disturb list
+    try:
+        async with httpx.AsyncClient(timeout=20, transport=transport) as http:
+            r = await http.post("https://api.ebulksms.com/sendsms.json", json=message)
+            said = r.json().get("response", {})
+    except (httpx.HTTPError, ValueError) as e:
+        raise SmsError(f"eBulkSMS: {type(e).__name__}") from None
+    if said.get("status") != "SUCCESS" or str(said.get("totalsent", "1")) == "0":
+        raise SmsError(f"eBulkSMS: {str(said.get('status') or r.status_code)[:40]}")
+    return kept
+
+
 async def _by_twilio(phone: str) -> str:
     sid = get_settings().twilio_verify_sid
     r = await _post(f"https://verify.twilio.com/v2/Services/{sid}/Verifications", {"To": phone, "Channel": "sms"})
@@ -147,9 +165,11 @@ async def send_code(phone: str, lost: str | None = None) -> str:
     """She waits for this, so that her page can say at once if no SMS can go to her number. Returns what `code_is_right` needs.
     `lost`: what this returned for a code that never seems to have come. The way it went is now the last one to try: a service can say
     that it has sent an SMS and the network still drops it."""
-    ways = [("ours", _by_our_android)] if get_settings().android_sms_user else []
-    ways += [("verifynow", _by_verifynow)] if get_settings().verifynow_token and phone.startswith("+234") else []
+    s, nigerian = get_settings(), phone.startswith("+234")
+    ways = [("ours", _by_our_android)] if s.android_sms_user else []
+    ways += [("ours", _by_ebulksms)] if s.ebulksms_user and s.ebulksms_key and nigerian else []
     ways += [("twilio", _by_twilio)] if _has_verify() else []
+    ways += [("verifynow", _by_verifynow)] if s.verifynow_token and nigerian else []
     if lost:
         ways.sort(key=lambda way: way[0] == _way_of(lost))
     why = SmsError("no SMS service is set")
@@ -164,7 +184,7 @@ async def send_code(phone: str, lost: str | None = None) -> str:
         else:
             state["sent"] += 1
             state["last_error"] = None
-            log.warning("a sign-in code to %s went by %s", mask_phone(phone), name)  # a warning, so that the live log shows it
+            log.warning("a sign-in code to %s went by %s", mask_phone(phone), way.__name__.removeprefix("_by_"))  # a warning, so that the live log shows it
             return kept
     raise why
 

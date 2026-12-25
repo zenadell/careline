@@ -47,6 +47,9 @@ A mother makes her account and signs in with a code sent to her phone. One of th
   SMS Gateway (github.com/capcom6/android-sms-gateway/releases), switch on "Cloud Server", tap "Start Service", and put the user name and
   password it shows into `CARELINE_ANDROID_SMS_USER` and `CARELINE_ANDROID_SMS_PASSWORD`. No account or card. The phone stays plugged in and
   online. The text passes through sms-gate.app. Not tried with a real phone yet.
+- **eBulkSMS** (ebulksms.com), a Nigerian company, sends to every Nigerian number, also to those on the Do Not Disturb list. An account gets
+  some free units; after that the smallest payment on its price list is ₦500. Put the account's e-mail address into `CARELINE_EBULKSMS_USER`
+  and the key from ebulksms.com/users/api into `CARELINE_EBULKSMS_KEY`. Not tried with a real account yet.
 - **Message Central VerifyNow** (console.messagecentral.com) takes every number and needs no approved sender name, but on 25 December 2026
   it accepted codes for a Nigerian number and none of them arrived, so do not rely on it. One value connects it: `CARELINE_VERIFYNOW_TOKEN`, from Developer Guide > API Credentials.
 - **Twilio Verify** is used when the others are not there or do not take the message. Three values: Account SID, Auth Token, and the Verify

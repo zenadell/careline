@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     # is for alerts to the clinic.
     android_sms_user: str = ""  # an Android phone with a SIM that is always on (sms-gate.app)
     android_sms_password: str = ""
+    ebulksms_user: str = ""  # eBulkSMS, a Nigerian SMS company: the e-mail address of the account, and the key from ebulksms.com/users/api
+    ebulksms_key: str = ""
     verifynow_token: str = ""  # Message Central VerifyNow: codes to every number (services/sms.py). Asked when no phone of ours is there
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""
