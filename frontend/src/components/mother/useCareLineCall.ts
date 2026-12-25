@@ -4,7 +4,8 @@ import { RemoteAudioTrack, Room, RoomEvent, setLogLevel } from "livekit-client";
 import { useEffect, useRef, useState } from "react";
 import type { CallPass } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
-import { ringback } from "./ringing";
+import { clearNotifications } from "./closedRing";
+import { holdMusic, readyToRing, ringback } from "./ringing";
 import { steadySound } from "./steadySound";
 
 // The library logs every normal hang-up as an error. Real problems are shown to her on the screen instead.
@@ -33,10 +34,13 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
   const [other, setOther] = useState<Other | null>(null);
   const [lines, setLines] = useState<CallLine[]>([]);
   const [muted, setMuted] = useState(false);
+  const [silent, setSilent] = useState(false); // this browser plays no sound before the page is touched
 
+  useEffect(readyToRing, []); // for the music and the ringing they may hear first
   useEffect(() => {
     let live = true;
     let noAgent: ReturnType<typeof setTimeout> | undefined;
+    let hold: ReturnType<typeof setTimeout> | undefined;
     const sounds: HTMLMediaElement[] = [];
     const steady = steadySound();
     let quiet = () => {}; // stops the ringing she hears while she waits
@@ -46,6 +50,7 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
       if (!live) return;
       live = false;
       clearTimeout(noAgent);
+      clearTimeout(hold);
       quiet();
       steady.stop();
       setError(message);
@@ -62,11 +67,16 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
       sounds.push(el);
       document.body.append(el);
       clearTimeout(noAgent);
+      clearTimeout(hold);
       quiet();
       if (!live) return;
       setOther(OTHERS[from.identity] ?? "ai");
       setState("talking");
     });
+    // Who answers by tapping the notification has not touched the page yet. An open microphone is enough for most browsers.
+    r.on(RoomEvent.AudioPlaybackStatusChanged, () => setSilent(!r.canPlaybackAudio));
+    const touched = () => void r.startAudio().catch(() => {});
+    addEventListener("pointerdown", touched);
     r.on(RoomEvent.ParticipantDisconnected, () => stop("ended")); // they hung up, or the assistant said goodbye
     r.on(RoomEvent.Disconnected, () => stop("ended"));
     // Live captions: each spoken line grows as the words arrive.
@@ -86,6 +96,7 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
     });
 
     const start = async () => {
+      void clearNotifications().catch(() => {});
       // Ask for the microphone first: without it, the call must not be answered.
       try {
         (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach((t) => t.stop());
@@ -100,13 +111,16 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
         if (!live) return;
         await r.connect(pass.url, pass.token);
         await r.localParticipant.setMicrophoneEnabled(true);
+        if (!r.canPlaybackAudio) touched();
         if (sounds.length || !live) return;
         if (pass.rings_for) {
           setState("ringing");
           quiet = ringback();
+        } else {
+          hold = setTimeout(() => (quiet = holdMusic()), 2000);
         }
         // On LiveKit's server the assistant may first have to wake up.
-        noAgent = setTimeout(() => stop("error", "CareLine did not join the call. The voice agent may not be running."), ((pass.rings_for ?? 0) + 35) * 1000);
+        noAgent = setTimeout(() => stop("error", "CareLine did not join the call. The voice agent may not be running."), ((pass.rings_for ?? 0) + 45) * 1000);
       } catch (e) {
         stop("error", errorMessage(e));
       }
@@ -117,6 +131,8 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
       live = false;
       clearTimeout(t);
       clearTimeout(noAgent);
+      clearTimeout(hold);
+      removeEventListener("pointerdown", touched);
       quiet();
       steady.stop();
       sounds.forEach((el) => el.remove());
@@ -130,6 +146,7 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
     other,
     lines,
     muted,
+    silent,
     toggleMute: async () => {
       await room.current?.localParticipant.setMicrophoneEnabled(muted);
       setMuted(!muted);

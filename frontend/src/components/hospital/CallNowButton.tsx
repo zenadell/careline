@@ -1,11 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Icon } from "@/components/ui/Icon";
 import { button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/useToast";
-import { callNow } from "@/lib/api/actions";
+import { callNow, getAiReady } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
 
 /** Starts a CareLine check-in call to the patient right away (POST /patients/{id}/call-now). */
@@ -13,6 +13,7 @@ export function CallNowButton({ patientId }: { patientId: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const { toast, node } = useToast();
+  useEffect(() => void getAiReady().catch(() => {}), []);
 
   return (
     <>

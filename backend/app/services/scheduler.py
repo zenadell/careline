@@ -16,6 +16,7 @@ from .consent import latest_consent
 from .telephony import get_telephony
 
 log = logging.getLogger("careline.scheduler")
+CALL_NOW = "Call now (staff request)"
 state = {"last_run": None, "last_error": None, "dispatched": 0}
 
 
@@ -84,6 +85,8 @@ async def run_once(limit: int = 20) -> int:
             fu.status = "in_progress"
             await db.flush()
             call_id, call_type = call.id, call.call_type
+            if fu.reason == CALL_NOW or call_type == "family_alert":
+                voice_line.ring_at_once(call_id)
             await audit.record(db, "call.dispatched", actor_type="system", actor_id="scheduler",
                                hospital_id=hospital_id, entity_type="call", entity_id=call.id,
                                details={"call_type": call_type, "provider": telephony.name})

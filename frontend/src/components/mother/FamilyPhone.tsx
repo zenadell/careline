@@ -7,7 +7,7 @@ import type { BLastFamilyCall } from "@/lib/api/backend";
 import { ActiveCall } from "./ActiveCall";
 import { DeclineCall } from "./DeclineCall";
 import { AnswerIcon, IncomingCall } from "./IncomingCall";
-import { clearNotifications } from "./closedRing";
+import { clearNotifications, tappedToAnswer } from "./closedRing";
 import { RingtoneChoice } from "./RingtoneChoice";
 import { RingWhenClosed } from "./RingWhenClosed";
 import { onTime, readyToRing } from "./ringing";
@@ -30,9 +30,11 @@ export function FamilyPhone({ name, people }: { name: string; people: { name: st
     let live = true;
     const check = () =>
       ringingCall("family").then(
-        (c) => {
+        async (c) => {
+          const tapped = await tappedToAnswer(); // asked also when it is over: the tap was for that call, and not for the next one
           if (!live) return;
           setAbout(c.ringing ? (c.about ?? "") : null);
+          if (c.ringing && tapped) setTalking(true);
           if (!c.ringing) setLast(c.last ?? null);
         },
         () => {}, // offline: try again

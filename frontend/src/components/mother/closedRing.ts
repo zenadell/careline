@@ -40,6 +40,19 @@ export async function ringWhenClosed(portal: PhonePortal): Promise<ClosedRing> {
   return "on";
 }
 
+/** They tapped "Tap to answer" a moment ago, so the call is taken without asking again. Only once: the next call rings. */
+export async function tappedToAnswer(): Promise<boolean> {
+  try {
+    const kept = await caches.open("careline");
+    const at = await kept.match("/tapped");
+    if (!at) return false;
+    await kept.delete("/tapped");
+    return Date.now() - Number(await at.text()) < 60_000;
+  } catch {
+    return false; // no such storage in this browser: it rings as always
+  }
+}
+
 /** The page is open and rings by itself now. */
 export async function clearNotifications() {
   if (!can()) return;

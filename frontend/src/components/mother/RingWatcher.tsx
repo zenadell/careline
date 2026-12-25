@@ -3,7 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { ringingCall } from "@/lib/api/actions";
-import { clearNotifications } from "./closedRing";
+import { clearNotifications, tappedToAnswer } from "./closedRing";
 import { onTime, readyToRing } from "./ringing";
 
 /**
@@ -17,10 +17,17 @@ export function RingWatcher() {
   useEffect(() => void clearNotifications().catch(() => {}), [onCallScreen]);
   useEffect(() => {
     let live = true;
+    let answers = false;
     const check = async () => {
       try {
         const { ringing, nurse } = await ringingCall("mother");
-        if (live && ringing !== onCallScreen) router.push(!ringing ? "/mother" : nurse ? "/mother/call/incoming?by=nurse" : "/mother/call/incoming");
+        if (!live) return;
+        const tapped = await tappedToAnswer(); // asked also when it is over: the tap was for that call, and not for the next one
+        const by = nurse ? "?by=nurse" : "";
+        if (ringing && tapped) {
+          answers = true;
+          router.replace(`/mother/call/active${by}`);
+        } else if (live && !answers && ringing !== onCallScreen) router.push(ringing ? `/mother/call/incoming${by}` : "/mother");
       } catch {
         /* offline or signed out: try again on the next tick */
       }

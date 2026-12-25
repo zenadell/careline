@@ -481,7 +481,7 @@ async def call_now(patient_id: uuid.UUID, request: Request, p: Principal = Depen
             Call.created_at > datetime.now(timezone.utc) - timedelta(minutes=5)).limit(1))).first()
         if busy:
             raise HTTPException(409, "This patient is being called already. See the Calls page.")
-        fu, pt = await _schedule(db, p, request, patient_id, datetime.now(timezone.utc), "Call now (staff request)")
+        fu, pt = await _schedule(db, p, request, patient_id, datetime.now(timezone.utc), scheduler.CALL_NOW)
         row = _followup_row(fu, pt.full_name, pt.hospital_number)
     await scheduler.run_once()
     async with transaction(TenantContext(hospital_id=p.hospital_id)) as db:

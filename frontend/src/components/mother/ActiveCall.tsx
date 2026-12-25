@@ -44,7 +44,7 @@ const KINDS = {
 /** `onEnd`: instead of going back to her home page. */
 export function ActiveCall({ hospital, kind = "checkin", onEnd }: { hospital: string; kind?: keyof typeof KINDS; onEnd?: () => void }) {
   const k = KINDS[kind];
-  const { state, error, other, lines, muted, toggleMute, hangUp } = useCareLineCall(k.join);
+  const { state, error, other, lines, muted, silent, toggleMute, hangUp } = useCareLineCall(k.join);
   const talking = state === "talking";
   const over = state === "ended" || state === "error";
   const nurse = other === "nurse" || kind === "nurse"; // a person, and not the AI
@@ -108,6 +108,11 @@ export function ActiveCall({ hospital, kind = "checkin", onEnd }: { hospital: st
                 />
               ))}
             </div>
+            {talking && silent && (
+              <p role="alert" className="px-gutter-md py-2 rounded-full bg-primary text-on-primary font-label text-label-lg">
+                Touch the screen to hear the call
+              </p>
+            )}
             {(over || lines.length === 0) && (
               <p role="status" className="min-h-14 flex items-center font-label text-label-lg text-dark-wine">
                 {talking ? (nurse ? "Your nurse is on the line. Please speak." : "CareLine is about to speak…") : message}

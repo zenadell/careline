@@ -207,10 +207,57 @@ def livekit(monkeypatch):
         line.over.set()
 
 
-async def test_she_is_sent_ahead_while_the_phone_rings(client, nurse, settings, livekit, owner_db):
+async def planned(nurse, owner_db, name, phone) -> dict:
+    """A call that nobody is waiting for: it was planned, and now it is time."""
+    pid = await register(nurse, full_name=name, phone=phone)
+    at = (datetime.now(LAGOS) + timedelta(hours=1)).isoformat()
+    fu = (await nurse.post(f"{H}/patients/{pid}/follow-ups", json={"scheduled_at": at, "reason": "Weekly check"})).json()["id"]
+    await owner_db.execute("UPDATE follow_ups SET scheduled_at = now() - interval '1 second' WHERE id = $1", uuid.UUID(fu))
+    await scheduler.run_once()
+    return {"call_id": str(await owner_db.fetchval("SELECT id FROM calls WHERE follow_up_id = $1", uuid.UUID(fu)))}
+
+
+async def test_a_call_somebody_waits_for_rings_at_once(client, nurse, settings, livekit):
+    """25 December: a nurse pressed the button, and it took a minute until the call began. The agent wakes up while it rings."""
+    M, phone = "/api/v1/mother/call", "+2348033330077"
+    await settings(agent_place="server")
+    call = await ring(nurse, "Quick Mother", phone=phone)
+    key, her = call["call_id"], await sign_in_mother(client, phone)
+    assert not voice_line._lines[f"careline-line-{key}"].ready.is_set()
+    assert (await her.get(M)).json() == {"ringing": True, "nurse": None}
+    assert (await nurse.get(f"{H}/calls/{key}")).json()["getting_ready"] is False
+    await asyncio.sleep(0)
+    assert f"careline-web-{key}" in [r.name for r in livekit.made]  # it is on its way
+    assert (await her.post(f"{M}/decline")).status_code == 200
+    await asyncio.sleep(0.05)
+    assert uuid.UUID(key) not in voice_line._at_once
+
+
+async def test_the_agent_wakes_up_when_a_nurse_opens_a_patient(nurse, settings, livekit, monkeypatch):
+    ready = "/api/v1/hospital/phone/ready"
+    monkeypatch.setattr(voice_line, "_awake_until", 0.0)
+    assert (await nurse.post(ready)).json() == {"ok": True}
+    await asyncio.sleep(0.05)
+    assert not livekit.made  # the agent on the laptop never sleeps
+    await settings(agent_place="server")
+    for _ in range(3):  # every nurse, every patient: it is woken once
+        assert (await nurse.post(ready)).status_code == 200
+    await asyncio.sleep(1.2)
+    assert [json.loads(r.agents[0].metadata) for r in livekit.made] == [{"wake": True}] and not voice_line._lines
+
+    async def broken():
+        raise OSError("no internet")
+    monkeypatch.setattr(voice_line, "_awake_until", 0.0)
+    monkeypatch.setattr(voice_line, "wake", broken)
+    assert (await nurse.post(ready)).status_code == 200  # the page does not notice
+    await asyncio.sleep(0.05)
+    assert voice_line._awake_until == 0.0  # and the next one tries again
+
+
+async def test_a_planned_call_waits_for_the_agent(client, nurse, settings, livekit, owner_db):
     M, phone = "/api/v1/mother/call", "+2348033330088"
     await settings(agent_place="server")
-    call = await ring(nurse, "Waking Mother", phone=phone)
+    call = await planned(nurse, owner_db, "Waking Mother", phone)
     key, her = call["call_id"], await sign_in_mother(client, phone)
     await asyncio.sleep(0)
     room = next(r for r in livekit.made if r.name == f"careline-web-{key}")
@@ -235,7 +282,7 @@ async def test_she_is_sent_ahead_while_the_phone_rings(client, nurse, settings, 
 async def test_a_slow_agent_does_not_keep_a_call_from_ringing(client, nurse, settings, livekit, owner_db):
     M, phone = "/api/v1/mother/call", "+2348033330099"
     await settings(agent_place="server")
-    key, her = (await ring(nurse, "Slow Mother", phone=phone))["call_id"], await sign_in_mother(client, phone)
+    key, her = (await planned(nurse, owner_db, "Slow Mother", phone))["call_id"], await sign_in_mother(client, phone)
     assert (await her.get(M)).json() == {"ringing": False, "nurse": None}
     await owner_db.execute("UPDATE calls SET created_at = now() - interval '41 seconds' WHERE id = $1", uuid.UUID(key))
     assert (await her.get(M)).json() == {"ringing": True, "nurse": None}

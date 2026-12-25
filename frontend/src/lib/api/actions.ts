@@ -127,6 +127,8 @@ export async function scheduleFollowUp(input: NewFollowUpInput): Promise<FollowU
 }
 
 export const cancelFollowUp = (id: string) => call<{ ok: true }>("POST", `/hospital/follow-ups/${id}/cancel`);
+/** A patient is open on the screen: the AI may be asked to call her in a moment, so it wakes up now. */
+export const getAiReady = () => call<{ ok: true }>("POST", "/hospital/phone/ready");
 export const callNow = (patientId: string) => call<BFollowUp & { call_id: string | null }>("POST", `/hospital/patients/${patientId}/call-now`);
 
 /* ---------- Alerts ---------- */

@@ -202,7 +202,8 @@ Never run `lk agent deploy` in this folder yourself: it uploads everything in `.
 Good to know:
 
 - The free plan gives 1,000 minutes a month, 5 calls at once and one version at a time. Between calls she sleeps. The backend
-  wakes her while the phone is ringing; before a demo, press **Wake her up** on the Call settings page.
+  wakes her when a nurse opens a patient. A call that a nurse starts, and a call to the family, rings at once all the same: whoever
+  picks up before she is there hears music. Before a demo, **Wake her up** on the Call settings page makes sure of it.
 - She runs in the US (`us-east`). Google does not offer its free Gemini key in Europe.
 - Status and live log: `lk agent status` and `lk agent logs`, with the three `LIVEKIT_*` values and `LIVEKIT_LEGACY_AUTH=1` set.
 - The server forgets everything after a call. The report goes to the backend, and so does the readable log when

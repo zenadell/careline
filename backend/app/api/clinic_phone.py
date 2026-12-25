@@ -14,7 +14,7 @@ from ..models import Alert, Call, Hospital, Patient, Pregnancy
 from ..rules.pregnancy import gestational_weeks
 from ..schemas import CallHerIn, CallNoteIn, WhoAnswersIn
 from ..security import Principal, client_ip, limiter, require
-from ..services import audit, nurse_calls
+from ..services import audit, call_settings, nurse_calls, voice_line
 from ..services.appointments import LAGOS
 from ..services.telephony import on_her_screen
 
@@ -55,6 +55,14 @@ async def who_answers(body: WhoAnswersIn, request: Request, p: Principal = Depen
     h.answers = body.answers
     await _audit(db, p, request, "settings.updated", "hospital", h.id, fields=["answers"], answers=body.answers)
     return {"answers": h.answers}
+
+
+@router.post("/ready")
+async def ready(p: Principal = Depends(require("followups:write")), db: AsyncSession = Depends(get_db, scope="function")):
+    """Asked when a nurse opens a patient: the AI wakes up in the background, so that a call she lets it make finds it awake."""
+    if (await call_settings.load(db)).agent_place == "server":
+        voice_line.expect_a_call()
+    return {"ok": True}
 
 
 async def _call(db: AsyncSession, call_id: uuid.UUID) -> Call:

@@ -4,8 +4,9 @@ The agent needs our voice API, and this backend may be a laptop behind a home ro
 one call both sides dial out to a LiveKit room of their own, and the agent asks there. Each line reaches the voice API of
 its own call only, and nobody can enter it without a pass signed with our LiveKit secret.
 
-The free LiveKit plan switches the agent off between calls, and it takes up to 20 seconds to wake up. So it is sent ahead
-as soon as a phone starts to ring, and her phone shows the call when the agent is ready to speak."""
+The free LiveKit plan switches the agent off between calls, and it takes up to 20 seconds to wake up. So it is woken when a nurse opens
+a patient, and sent ahead when the call is made. A call that somebody is waiting for rings at once, all the same: whoever picks up faster
+than the agent hears music. A planned call, which nobody is waiting for, rings when the agent is ready to speak."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import base64
 import json
 import logging
 import re
+import time
 import uuid
 import zlib
 from datetime import datetime, timedelta, timezone
@@ -30,9 +32,12 @@ OPENS_WITHIN = 3.0  # seconds from the start of a call until its line exists. No
 RINGS_ANYWAY = 40.0  # a slow agent must not keep a call from ringing. On bad internet our own end once needed 26 s to dial in
 COMES_BACK = 20.0  # it left: it may only have lost its connection
 AT_MOST = 60 * 60.0
+STAYS_AWAKE = 240.0  # measured on 25 December: after four minutes without a call it was still there in 2.3 s
 WAKES_UP_IN = 28.0  # the website gives up on us after 30
 
 _lines: dict[str, "Line"] = {}
+_at_once: set[uuid.UUID] = set()  # these calls do not wait for the agent
+_awake_until = 0.0
 _tasks: set[asyncio.Task] = set()
 
 
@@ -71,6 +76,8 @@ class Line:
             log.warning("private line %s was open for too long", self.name)
         finally:
             _lines.pop(self.name, None)
+            if self.call_id:
+                _at_once.discard(uuid.UUID(str(self.call_id)))
             await self._agent_is_gone()
 
     async def _agent_is_gone(self) -> None:
@@ -206,9 +213,35 @@ async def wake() -> float | None:
         return None
 
 
+def expect_a_call() -> None:
+    """A nurse has opened a patient, and may let the AI call her in a moment."""
+    global _awake_until
+    now = time.monotonic()
+    if now < _awake_until or _lines:  # it is awake, or on a call
+        return
+    _awake_until = now + STAYS_AWAKE
+
+    async def up() -> None:
+        global _awake_until
+        try:
+            took = await wake()
+        except Exception as e:
+            took = None
+            log.info("could not wake the voice agent: %s", e)
+        if took is None:
+            _awake_until = 0.0  # the next one who opens a patient tries again
+    in_background(up())
+
+
+def ring_at_once(call_id: uuid.UUID) -> None:
+    """A nurse has just pressed the button, or she is on the line and waits for her family. On 25 December it took a minute until somebody
+    picked up, and nobody knew if anything was happening."""
+    _at_once.add(call_id)
+
+
 def may_ring(call: Call, agent_place: str) -> bool:
-    """Her phone starts to ring when the agent is ready to speak, so she never picks up to silence."""
-    if agent_place != "server":
+    """A planned call starts to ring when the agent is ready to speak, so she never picks up to silence."""
+    if agent_place != "server" or call.id in _at_once:
         return True
     line = _lines.get(f"careline-line-{call.id}")
     waited = (datetime.now(timezone.utc) - call.created_at).total_seconds()

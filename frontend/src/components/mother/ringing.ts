@@ -57,12 +57,12 @@ function music(id: ToneId): AudioBuffer {
 }
 
 /** Plays the tone again and again. It begins softly and is at its full loudness after four seconds: nobody is startled out of sleep. */
-function playTone(id: ToneId, from: number): () => void {
+function playTone(id: ToneId, from: number, to = 1): () => void {
   sound ??= new AudioContext();
   const ctx = sound;
   const loud = ctx.createGain();
   loud.gain.setValueAtTime(from, ctx.currentTime);
-  loud.gain.linearRampToValueAtTime(1, ctx.currentTime + 4);
+  loud.gain.linearRampToValueAtTime(to, ctx.currentTime + 4);
   loud.connect(ctx.destination);
   const tone = ctx.createBufferSource();
   tone.buffer = music(id);
@@ -75,6 +75,13 @@ function playTone(id: ToneId, from: number): () => void {
   };
 }
 
+/** They have picked up, and the assistant is still waking up: quiet music, so that the line is never dead. */
+export function holdMusic(): () => void {
+  const stop = playTone("kalimba", 0.05, 0.12);
+  void sound?.resume().catch(() => {});
+  return stop;
+}
+
 /** To hear a ringtone before choosing it. */
 export function tryRingtone(id: ToneId): () => void {
   const stop = playTone(id, 0.8);
@@ -84,6 +91,9 @@ export function tryRingtone(id: ToneId): () => void {
 
 /** Browsers allow no sound before the first touch or key press on the page, so that one is used to get ready. */
 export function readyToRing(): () => void {
+  // The notification of a call asks this (public/sw.js): while the page is silent, the notification is what rings.
+  const heard = (e: MessageEvent) => e.ports[0]?.postMessage(sound?.state === "running");
+  navigator.serviceWorker?.addEventListener("message", heard);
   const wake = () => {
     sound ??= new AudioContext();
     if (sound.state !== "running") void sound.resume().catch(() => {});
@@ -94,6 +104,7 @@ export function readyToRing(): () => void {
   addEventListener("keydown", wake);
   return () => {
     clearTimeout(early);
+    navigator.serviceWorker?.removeEventListener("message", heard);
     removeEventListener("pointerdown", wake);
     removeEventListener("keydown", wake);
   };
