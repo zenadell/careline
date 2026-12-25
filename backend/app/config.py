@@ -70,7 +70,10 @@ class Settings(BaseSettings):
     # Optional: real SMS through Twilio (services/sms.py). Without it nobody new can sign in to the mother's and the family's pages,
     # and alerts stay on the dashboard. The first three send sign-in codes. The sender (a number, a name or a messaging service)
     # is for alerts to the clinic.
-    verifynow_token: str = ""  # Message Central VerifyNow: codes to every number (services/sms.py). Asked first when it is set
+    sms_phone_token: str = Field(default="", pattern=r"^(\S{32,})?$")  # our own phone sends the codes (services/sms_phone.py)
+    android_sms_user: str = ""  # an Android phone with a SIM that is always on (sms-gate.app), for when the Mac is off
+    android_sms_password: str = ""
+    verifynow_token: str = ""  # Message Central VerifyNow: codes to every number (services/sms.py). Asked when no phone of ours is there
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""
     twilio_verify_sid: str = ""
