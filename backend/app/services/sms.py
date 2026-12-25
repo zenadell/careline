@@ -67,7 +67,7 @@ async def _by_sendchamp(phone: str, body: str) -> None:
         raise SmsError(type(e).__name__) from None
     said = r.json() if "json" in r.headers.get("content-type", "") else {}
     if r.status_code >= 400 or said.get("status") != "success":
-        why = {401: "the key is wrong", 403: "no money left"}.get(r.status_code, r.status_code)  # its own text can repeat the phone number
+        why = {401: "the key is wrong", 407: "the key is wrong", 403: "no money left"}.get(r.status_code, r.status_code)  # its own text can repeat the phone number
         raise SmsError(f"Sendchamp: {why}")
 
 
