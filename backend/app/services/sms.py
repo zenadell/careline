@@ -1,11 +1,10 @@
 """Real SMS. Without the keys of a service nothing is sent and everything says "simulated".
 
 Sign-in codes, the first way that works:
-1. Our own iPhone (CARELINE_SMS_PHONE_TOKEN, services/sms_phone.py): every number. Only while its Mac is on.
-2. Our own Android phone (CARELINE_ANDROID_SMS_USER, _PASSWORD) with the free app SMS Gateway: every number, without any computer.
-   For these two we make the code and keep its hash.
-3. Message Central VerifyNow (CARELINE_VERIFYNOW_TOKEN): every number. Never tried with a real account yet.
-4. Twilio Verify (CARELINE_TWILIO_*). A free account sends only to numbers that were confirmed there, so it cannot serve mothers who sign up.
+1. Our own Android phone (CARELINE_ANDROID_SMS_USER, _PASSWORD) with the free app SMS Gateway: every number, without any computer.
+   Here we make the code and keep its hash.
+2. Message Central VerifyNow (CARELINE_VERIFYNOW_TOKEN). It accepts every number, but on 25 Dec 2026 none of its codes arrived in Nigeria.
+3. Twilio Verify (CARELINE_TWILIO_*). A free account sends only to numbers that were confirmed there, so it cannot serve mothers who sign up.
 The last two make the code, send it and check it, so we never hold it.
 Alerts to the clinic are ordinary messages through Twilio and also need a sender (CARELINE_TWILIO_FROM)."""
 
@@ -23,7 +22,6 @@ from ..config import get_settings
 from ..crypto import hash_token, mask_phone, new_otp, normalize_phone
 from ..db import TenantContext, after_commit, transaction
 from ..models import Notification
-from . import sms_phone
 
 log = logging.getLogger("careline.sms")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # it logs whole addresses, and VerifyNow wants the phone and the code in them
@@ -53,7 +51,7 @@ def _has_verify() -> bool:
 
 def can_send_codes() -> bool:
     s = get_settings()
-    return sms_phone.connected() or bool(s.android_sms_user or s.verifynow_token) or _has_verify()
+    return bool(s.android_sms_user or s.verifynow_token) or _has_verify()
 
 
 def is_demo_number(phone: str | None) -> bool:
@@ -106,13 +104,6 @@ def _our_code() -> tuple[str, str]:
     return f"{code} is your CareLine code. It works for {get_settings().otp_ttl_minutes} minutes. Do not give it to anybody.", hash_token(code)
 
 
-async def _by_our_iphone(phone: str) -> str:
-    text, kept = _our_code()
-    if why := await sms_phone.send(phone, text):
-        raise SmsError(f"our iPhone: {why}")
-    return kept
-
-
 async def _by_our_android(phone: str) -> str:
     """The app takes it from sms-gate.app, so wait until the phone has really sent it: it could be off."""
     s, (text, kept) = get_settings(), _our_code()
@@ -156,8 +147,7 @@ async def send_code(phone: str, lost: str | None = None) -> str:
     """She waits for this, so that her page can say at once if no SMS can go to her number. Returns what `code_is_right` needs.
     `lost`: what this returned for a code that never seems to have come. The way it went is now the last one to try: a service can say
     that it has sent an SMS and the network still drops it."""
-    ways = [("ours", _by_our_iphone)] if sms_phone.connected() else []
-    ways += [("ours", _by_our_android)] if get_settings().android_sms_user else []
+    ways = [("ours", _by_our_android)] if get_settings().android_sms_user else []
     ways += [("verifynow", _by_verifynow)] if get_settings().verifynow_token and phone.startswith("+234") else []
     ways += [("twilio", _by_twilio)] if _has_verify() else []
     if lost:

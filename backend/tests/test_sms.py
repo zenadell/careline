@@ -1,5 +1,7 @@
 """Real SMS (services/sms.py), with a stand-in for Twilio: nothing leaves this computer."""
 
+import json
+
 import httpx
 import pytest
 
@@ -233,3 +235,36 @@ async def test_a_made_up_number_is_never_rung_and_never_gets_an_sms(client, nurs
     r = await client().post(f"{M}/request", {"phone": "08000000555"}, csrf=False)
     assert r.status_code == 422 and r.json()["detail"].startswith("No SMS can reach this number")
     assert not telephony.is_demo_number("+2348035590077") and not twilio.got("Verifications")
+
+
+@pytest.mark.parametrize("states, sent_by", [
+    (["Pending", "Processed", "Sent"], "android"), (["Pending", "Failed"], "twilio"), (["Pending"], "twilio"), ([401], "twilio")])
+async def test_our_android_phone_sends_without_any_computer(client, twilio, monkeypatch, states, sent_by):
+    s, got, cancelled, left = get_settings(), [], [], list(states)
+
+    def app(request):
+        if request.url.host != "api.sms-gate.app":
+            return twilio(request)
+        assert request.headers["authorization"].startswith("Basic ")
+        if left[0] == 401:
+            return httpx.Response(401)
+        if request.method == "POST":
+            got.append(json.loads(request.content))
+            return httpx.Response(202, json={"id": got[0]["id"], "state": "Pending"})
+        assert request.url.path == f"/3rdparty/v1/messages/{got[0]['id']}"
+        if request.method == "DELETE":
+            cancelled.append(True)
+            return httpx.Response(202, json={"state": "Cancelling"})
+        return httpx.Response(200, json={"id": got[0]["id"], "state": left.pop(0) if len(left) > 1 else left[0]})
+
+    for k, v in {"android_sms_user": "u", "android_sms_password": "p"}.items():
+        monkeypatch.setattr(s, k, v)
+    monkeypatch.setattr(sms, "ANDROID_WAITS", 0)
+    monkeypatch.setattr(sms, "transport", httpx.MockTransport(app))
+    c, phone = client(), "+2348031230030"
+    assert (await c.post(f"{M}/request", {"phone": phone, "new": True}, csrf=False)).status_code == 202
+    assert len(twilio.got("Verifications")) == (sent_by == "twilio") and bool(cancelled) == (states == ["Pending"])
+    if sent_by == "android":
+        assert got[0]["phoneNumbers"] == [phone]
+        code = got[0]["textMessage"]["text"][:6]
+        assert (await c.post(f"{M}/verify", {"phone": phone, "code": code}, csrf=False)).json()["proof"]

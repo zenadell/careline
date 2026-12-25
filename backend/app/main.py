@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import admin, auth, clinic_phone, dev, family, hospital, mother, sms_phone, voice
+from .api import admin, auth, clinic_phone, dev, family, hospital, mother, voice
 from .config import ROOT, get_settings
 from .services import reception, scheduler, voice_line
 
@@ -89,8 +89,7 @@ def create_app() -> FastAPI:
         log.exception("unhandled error on %s %s", request.method, request.url.path)
         return JSONResponse({"detail": "Internal error"}, status_code=500)
 
-    for r in (auth.router, clinic_phone.router, hospital.router, admin.router, mother.router, family.router, voice.router,
-              sms_phone.router):
+    for r in (auth.router, clinic_phone.router, hospital.router, admin.router, mother.router, family.router, voice.router):
         app.include_router(r)
 
     @app.get("/healthz", include_in_schema=False)
