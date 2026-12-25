@@ -187,6 +187,7 @@ class Patient(BaseModel):
     next_visit: date | None = None
     clinic: Clinic | None = None
     emergency_contact: Contact | None = None
+    birthday: bool = False  # today. Only this comes here, never her date of birth
 
 
 class CallContext(BaseModel):

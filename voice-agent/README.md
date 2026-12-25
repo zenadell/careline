@@ -87,6 +87,14 @@ counts when the backend names no voice. If Google refuses a voice, the call goes
 - **No "mm-hm" while a caller talks.** It would sound human, but after "Can I take this medicine?" it is a yes.
 - **She stays honest.** Asked who she is, or whether she is a real person, she says she is an AI assistant.
 
+## She knows what day it is
+
+`clock.py` works out the hour, the season and what is being celebrated (public holidays, Easter, Mothering Sunday, Sallah, the mother's
+birthday, the day her baby turns one month) and hands it to the AI as facts. On Christmas night at one she says "Happy Christmas! But it's
+past one at night, and you're still awake! What is keeping you up?", and stays with the answer before any other question. If she forgets the
+wish, the code reminds her before the goodbye. After a danger sign nobody is wished anything. Sallah depends on the moon: add the dates of
+each new year to `SALLAH`.
+
 ## How a call is kept natural
 
 What the AI must do on the phone is in `prompts.py`. Because a voice model does not always follow its script, code

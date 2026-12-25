@@ -1,5 +1,7 @@
 /** What a phone must do when it rings, also when this page is not the one in front. */
 
+import { makeTone, RATE, TONES, type ToneId } from "./tones";
+
 /** Like setInterval, but on time in a tab that is in the background: there the browser lets a page's own timer run once a minute. */
 export function onTime(ms: number, tick: () => void): () => void {
   let worker: Worker | null = null;
@@ -20,16 +22,78 @@ export function onTime(ms: number, tick: () => void): () => void {
 
 let sound: AudioContext | null = null;
 
+const CHOSEN = "careline-ringtone";
+const made = new Map<ToneId, AudioBuffer>();
+
+/** The ringtone that was chosen on this phone. */
+export function ringtone(): ToneId {
+  let id: string | null = null;
+  try {
+    id = localStorage.getItem(CHOSEN);
+  } catch {} // a browser that keeps nothing
+  return TONES.find((t) => t.id === id)?.id ?? TONES[0].id;
+}
+
+export function chooseRingtone(id: ToneId) {
+  try {
+    localStorage.setItem(CHOSEN, id);
+  } catch {}
+  dispatchEvent(new Event(CHOSEN));
+}
+
+export function onRingtone(changed: () => void): () => void {
+  addEventListener(CHOSEN, changed);
+  return () => removeEventListener(CHOSEN, changed);
+}
+
+function music(id: ToneId): AudioBuffer {
+  const ready = made.get(id);
+  if (ready) return ready;
+  const samples = makeTone(id);
+  const tone = new AudioBuffer({ length: samples.length, sampleRate: RATE });
+  tone.copyToChannel(samples, 0);
+  made.set(id, tone);
+  return tone;
+}
+
+/** Plays the tone again and again. It begins softly and is at its full loudness after four seconds: nobody is startled out of sleep. */
+function playTone(id: ToneId, from: number): () => void {
+  sound ??= new AudioContext();
+  const ctx = sound;
+  const loud = ctx.createGain();
+  loud.gain.setValueAtTime(from, ctx.currentTime);
+  loud.gain.linearRampToValueAtTime(1, ctx.currentTime + 4);
+  loud.connect(ctx.destination);
+  const tone = ctx.createBufferSource();
+  tone.buffer = music(id);
+  tone.loop = true;
+  tone.connect(loud);
+  tone.start(); // while the browser allows no sound yet, its clock stands still, and this begins with the first touch
+  return () => {
+    tone.stop();
+    loud.disconnect();
+  };
+}
+
+/** To hear a ringtone before choosing it. */
+export function tryRingtone(id: ToneId): () => void {
+  const stop = playTone(id, 0.8);
+  void sound?.resume().catch(() => {});
+  return stop;
+}
+
 /** Browsers allow no sound before the first touch or key press on the page, so that one is used to get ready. */
 export function readyToRing(): () => void {
   const wake = () => {
     sound ??= new AudioContext();
     if (sound.state !== "running") void sound.resume().catch(() => {});
   };
+  const early = setTimeout(() => music(ringtone()), 1500); // so that the first ring does not wait for it
   if (navigator.userActivation?.hasBeenActive) wake();
   addEventListener("pointerdown", wake);
   addEventListener("keydown", wake);
   return () => {
+    clearTimeout(early);
     removeEventListener("pointerdown", wake);
     removeEventListener("keydown", wake);
   };
@@ -59,32 +123,14 @@ export function ringback(): () => void {
   };
 }
 
-/** Rings (two rings and a pause), shakes the phone and shows it on the tab, until it is stopped. `canBeHeard` tells if the browser lets it. */
+/** Plays the ringtone of this phone, shakes it and shows it on the tab, until it is stopped. `canBeHeard` tells if the browser lets it. */
 export function ring(canBeHeard: (yes: boolean) => void, onTheTab = "CareLine is calling"): () => void {
   sound ??= new AudioContext();
   const ctx = sound;
-  const out = ctx.createGain();
-  out.connect(ctx.destination);
+  const stopTone = playTone(ringtone(), 0.4);
   const once = () => {
     canBeHeard(ctx.state === "running");
     navigator.vibrate?.([400, 200, 400]);
-    if (ctx.state !== "running") return;
-    for (const start of [0.05, 0.65]) {
-      const at = ctx.currentTime + start;
-      const loud = ctx.createGain();
-      loud.connect(out);
-      loud.gain.setValueAtTime(0, at);
-      loud.gain.linearRampToValueAtTime(0.16, at + 0.03);
-      loud.gain.setValueAtTime(0.16, at + 0.37);
-      loud.gain.linearRampToValueAtTime(0, at + 0.42);
-      for (const hertz of [400, 450]) {
-        const tone = ctx.createOscillator();
-        tone.frequency.value = hertz;
-        tone.connect(loud);
-        tone.start(at);
-        tone.stop(at + 0.45);
-      }
-    }
   };
   const title = document.title;
   let shown = false;
@@ -102,7 +148,7 @@ export function ring(canBeHeard: (yes: boolean) => void, onTheTab = "CareLine is
     stopTitle();
     ctx.removeEventListener("statechange", again);
     navigator.vibrate?.(0);
-    out.disconnect();
+    stopTone();
     document.title = title;
   };
 }

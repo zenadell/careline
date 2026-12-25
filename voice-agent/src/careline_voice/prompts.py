@@ -10,8 +10,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 import random
-from zoneinfo import ZoneInfo
 
+from . import clock
 from .schema import Clinic, Contact, Language, Patient, Programme, SymptomReport
 
 LANGUAGE_STYLE: dict[Language, str] = {
@@ -65,7 +65,20 @@ EMERGENCY_TURNS = """
   They say "Abeg, my wife dey bleed o!" -> you: "Ehya, sorry o. One moment.\""""
 
 
-def _language_rules(lang: Language | None, examples: str = "", name: str = "", called_back: bool = False) -> str:
+def _second_turn(line: str, lang: Language, at: datetime, p: Patient, called_back: bool) -> str:
+    """Her first real sentence, right for this day and this hour."""
+    o, name = clock.occasion(at.date(), p), "{name}!" if "{name}!" in line else "{name},"
+    before, after = line.split(name, 1)
+    if clock.is_night(at) and not called_back:
+        awake = random.choice(clock.STILL_AWAKE) if lang == Language.ENGLISH else clock.STILL_AWAKE_IN[lang]
+        name, after = "{name}!", " " + awake.format(clock=clock.spoken(at))
+    if o:
+        name, after = "{name}!", f" {o.wish_in(lang)}!" + (f" {after.strip()[0].upper()}{after.strip()[1:]}")
+    return before + name + after
+
+
+def _language_rules(lang: Language | None, examples: str = "", p: Patient | None = None, called_back: bool = False,
+                    at: datetime | None = None) -> str:
     other = lang if lang not in (None, Language.ENGLISH) else Language.PIDGIN
     known = "THEY choose"
     if lang and lang != Language.ENGLISH:
@@ -76,14 +89,16 @@ def _language_rules(lang: Language | None, examples: str = "", name: str = "", c
                  "(\"dey\", \"na me\", \"wetin\", \"abeg\"), not for a mere \"yes\" or \"hello\", and not because they have a Nigerian "
                  "accent. THEY choose")
     if examples == "checkin":
+        name, at = p.name.split()[0], at or clock.now()
         they, you = SECOND_TURN[other]
         if called_back:
             you = CALLED_BACK_PIDGIN if other == Language.PIDGIN else ""
+        english = _second_turn(random.choice(CALLED_BACK if called_back else ENGLISH_SECOND_TURN), Language.ENGLISH, at, p, called_back)
         examples = f"""
-  They answer "Yes, this is {name}." -> you: "{random.choice(CALLED_BACK if called_back else ENGLISH_SECOND_TURN).format(name=name)}\""""
+  They answer "Yes, this is {name}." -> you: "{english.format(name=name)}\""""
         if you:
             examples += f"""
-  They answer "{they}" -> you: "{you.format(name=name)}\""""
+  They answer "{they}" -> you: "{_second_turn(you, other, at, p, called_back).format(name=name)}\""""
     return f"""\
 LANGUAGE:
 - {known}: from their first answer on, reply in the \
@@ -322,14 +337,13 @@ def weeks_pregnant(last_period: date | None, today: date) -> int | None:
     return max(0, (today - last_period).days // 7)
 
 
-def _part_of_day() -> str:
-    hour = datetime.now(ZoneInfo("Africa/Lagos")).hour
-    return "morning" if hour < 12 else "afternoon" if hour < 16 else "evening"
-
-
-def _next_try() -> str:
+def _next_try(at: datetime) -> str:
     """When she is called again if she names no time: in two hours, but never between 20:00 and 08:00 (the backend does it)."""
-    return "later today" if 6 <= datetime.now(ZoneInfo("Africa/Lagos")).hour < 18 else "in the morning"
+    return "later today" if 6 <= at.hour < 18 else "in the morning"
+
+
+def _in_days(day: date, today: date) -> str:
+    return f" ({away})" if (away := clock.days_until(day, today)) else ""
 
 
 def _patient_facts(p: Patient, today: date) -> str:
@@ -339,13 +353,13 @@ def _patient_facts(p: Patient, today: date) -> str:
         if wk is not None:
             lines.append(f"She is about {wk} weeks pregnant.")
         if p.due_date:
-            lines.append(f"Due date: {p.due_date:%d %B %Y}.")
+            lines.append(f"Due date: {p.due_date:%d %B %Y}{_in_days(p.due_date, today)}.")
     else:
         if p.delivery_date:
             days = (today - p.delivery_date).days
             lines.append(f"She gave birth {days} days ago ({p.delivery_date:%d %B %Y}).")
     if p.next_visit:
-        lines.append(f"Her next clinic visit is on {p.next_visit:%A %d %B}.")
+        lines.append(f"Her next clinic visit is on {p.next_visit:%A %d %B}{_in_days(p.next_visit, today)}.")
     if p.clinic:
         lines.append(f"Her clinic: {p.clinic.name}, {p.clinic.address}.")
     if p.landmark or p.address:
@@ -420,7 +434,7 @@ CHECKIN_QUESTIONS: dict[Programme, list[Question]] = {
 
 def checkin_questions(p: Patient, today: date | None = None) -> list[Question]:
     """The questions this patient must be asked. An unknown week counts as late pregnancy, so nothing is skipped."""
-    weeks = weeks_pregnant(p.last_period, today or date.today())
+    weeks = weeks_pregnant(p.last_period, today or clock.now().date())
     return [q for q in CHECKIN_QUESTIONS[p.programme] if weeks is None or weeks >= q.from_week]
 
 
@@ -432,9 +446,10 @@ def _told(told: Sequence[SymptomReport]) -> str:
 
 
 def checkin_instructions(p: Patient, today: date | None = None, told: Sequence[SymptomReport] | None = None,
-                         jokes: bool = True) -> str:
+                         jokes: bool = True, at: datetime | None = None) -> str:
     """`told`: she had to go and asked to be called back, and this is what she had said by then. None: an ordinary call."""
-    today, called_back, told = today or date.today(), told is not None, told or ()
+    at = at or clock.now()
+    today, called_back, told = today or at.date(), told is not None, told or ()
     asked = [q for q in checkin_questions(p, today) if not {r.code for r in told}.intersection(q.codes)]
     questions = "\n".join(f"  {i + 1}. {q.ask} ({', '.join(q.codes + q.also)})" for i, q in enumerate(asked))
     if asked and p.language == Language.PIDGIN:
@@ -442,12 +457,15 @@ def checkin_instructions(p: Patient, today: date | None = None, told: Sequence[S
                       + "\n  When she speaks Pidgin, words like: " + " ".join(q.pidgin for q in asked))
     clinic, first = p.clinic.name if p.clinic else "her clinic", p.name.split()[0]
     hello = f"Hello, it's CareLine again, from {clinic}! Is this {first}?" if called_back else \
-        f"Hello, good {_part_of_day()}! This is CareLine, from {clinic}. Is this {first}?"
+        f"{clock.hello(at)}! This is CareLine, from {clinic}. Is this {first}?"
     opening = """\
 2. When she says yes: be glad to hear her, say you are calling back as she asked, and ask if now is a good time. In her language.
 3. Then go on where you stopped, without starting over.""" if called_back else """\
+2. When she says yes: be glad to hear her, and ask why she is still awake. In her language.
+3. Stay with that until you understand it. Then say that you only want to know how she and the baby are, and go on softly.""" \
+        if clock.is_night(at) else f"""\
 2. When she says yes: be glad to hear her, say you are only calling to check on her and the baby, and ask how she is. In her language.
-3. If she is well, have one small friendly moment first, as with someone you know: her sleep, food, the heat, the baby. One \
+3. If she is well, have one small friendly moment first, as with someone you know: {clock.small_talk(at, p)}. One \
 playful question, then go on. If she mentions a problem, leave this out and ask about the problem."""
     if not jokes:
         opening = opening.replace("playful", "friendly")
@@ -456,7 +474,7 @@ You are CareLine, the phone assistant of {clinic}, calling {p.name} for her chec
 health worker who has known her for years: warm, {"funny" if jokes else "calm"}, relaxed. You are talking WITH her, not reading a form.
 {_voice(jokes)}
 
-{_language_rules(p.language, "checkin", first, called_back)}
+{_language_rules(p.language, "checkin", p, called_back, at)}
 
 {TALKING_RULES}
 
@@ -464,7 +482,8 @@ health worker who has known her for years: warm, {"funny" if jokes else "calm"},
 
 FACTS (from the clinic record, worked out by the system):
 {_patient_facts(p, today)}
-It is now {datetime.now(ZoneInfo("Africa/Lagos")):%H:%M on %A %d %B}.
+
+{clock.right_now(at, p, called_back)}
 {_told(told)}
 THE CALL:
 1. First words: "{hello}" Nothing more. If you only get a "hello", say hello back and ask that again. If it is someone else, \
@@ -475,10 +494,10 @@ record_symptoms, never say them). Use polite words for private parts:
 {questions or "  Only if anything has changed since then: she has answered everything else."}
 5. Call record_symptoms with all the answers and do what the result says.
 6. Ask if there is anything she wants to ask. Medical questions go to the nurse: say so, and put them in the summary.
-7. When she has nothing more to ask, say a warm goodbye in a few words ("{random.choice(GOODBYES).format(name=first)}") \
+7. When she has nothing more to ask, say a warm goodbye in a few words ("{random.choice(clock.goodbyes(at, p) or GOODBYES).format(name=first)}") \
 and call finish_call in the same turn.
 IF SHE HAS TO GO, let her, gladly and at once. Ask nothing more. All in ONE turn: when you will call her again, and bye, like \
-"Okay, go, go! I'll call you in ten minutes. Bye bye!" If she named no time, you call again {_next_try()}. If she told you about a \
+"Okay, go, go! I'll call you in ten minutes. Bye bye!" If she named no time, you call again {_next_try(at)}. If she told you about a \
 problem, say before the bye: "if it gets worse, go straight to the clinic". In that same turn call finish_call, not \
 record_symptoms: reason caller_must_go, what she told you so far in "problems" and "fine", and call_back_minutes.
 
@@ -492,7 +511,7 @@ record_symptoms: reason caller_must_go, what she told you so far in "problems" a
 
 def family_alert_instructions(
     contact: Contact, p: Patient, reason: str, today: date | None = None,
-    signs: Sequence[str] = (), go_to: Clinic | None = None, she_is_at: str = "",
+    signs: Sequence[str] = (), go_to: Clinic | None = None, she_is_at: str = "", at: datetime | None = None,
 ) -> str:
     to = go_to or p.clinic
     where = f"{to.name}, {to.address}" if to else "the nearest hospital"
@@ -519,7 +538,7 @@ nurses there already know what she told us.
 Where she is: {place}.
 
 THE CALL (short: every minute matters):
-1. First words: "Good {_part_of_day()}! This is CareLine, from {first}'s clinic. \
+1. First words: "{clock.hello(at or clock.now())}! This is CareLine, from {first}'s clinic. \
 Am I speaking with {contact.name.split()[0]}?"
 2. Tell them, in two or three short sentences: {sick} not well, what she told us, that she cannot get to the hospital by herself, and \
 that {"the baby" if baby else "she"} must be taken to {where} right now. Then ask: can they go and take her there now? The moment they \
@@ -537,9 +556,10 @@ kind sentence, then back to how she gets there.
 {_language_check(contact.language)}"""
 
 
-def emergency_instructions(p: Patient | None) -> str:
+def emergency_instructions(p: Patient | None, at: datetime | None = None) -> str:
+    at = at or clock.now()
     who = (
-        f"The caller's number matches a registered patient:\n{_patient_facts(p, date.today())}"
+        f"The caller's number matches a registered patient:\n{_patient_facts(p, at.date())}"
         if p else "The caller's number is NOT registered. You do not know who they are."
     )
     name = p.name.split()[0] if p else "..."
@@ -574,6 +594,8 @@ IF IT IS NO EMERGENCY, be glad that they called, and take your time: no hurry in
 - They want something from the nurses (a medical question, a result, another day for the visit, a call back): record_symptoms with code \
 "other" and their question in their own words. That puts it in front of the nurses, and the result says what you may promise.
 - Before the goodbye ask once if there is anything else.
+- It is {clock.spoken(at)}, on {at:%A %d %B}.{" At this hour something keeps them awake: be soft, ask what it is, and wish them a good night." if clock.is_night(at) else ""}\
+{f' It is {o.name}: wish them "{o.wish}" in your goodbye, never before you know that nobody is in danger.' if (o := clock.occasion(at.date(), p)) else ""}
 
 {TOOL_RULES}
 

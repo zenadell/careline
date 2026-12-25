@@ -11,6 +11,7 @@ import asyncpg
 import pytest
 
 from app.services import scheduler, voice_line, webcall
+from app.services.appointments import LAGOS
 from app.services.voice_line import Line, pack, unpack
 from tests.test_frontend_needs import H, _claims, detail, register, sign_in_mother
 
@@ -286,3 +287,12 @@ async def test_the_claim_functions_belong_to_the_scheduler(app_db):
     with pytest.raises(asyncpg.UndefinedFunctionError):
         await app_db.fetch("SELECT * FROM claim_due_follow_ups(1)")  # the old one is gone
     assert webcall.send_ahead and await app_db.fetch("SELECT * FROM unfinished_calls(100000)") is not None
+
+
+async def test_she_is_told_that_it_is_her_birthday_and_never_the_date(nurse, voice):
+    """The voice agent wishes her a happy birthday. It gets a yes or no, not her date of birth."""
+    today = datetime.now(LAGOS).date()
+    for n, (born, yes) in enumerate([(today.replace(year=1998, day=min(today.day, 28)), today.day <= 28), (today.replace(year=1998, month=today.month % 12 + 1, day=5), False)]):
+        call = await ring(nurse, f"Birthday Mother {n}", date_of_birth=born.isoformat())
+        patient = (await voice.get(f"/api/voice/calls/{call['call_id']}/context")).json()["patient"]
+        assert patient["birthday"] is yes and "1998" not in str(patient)

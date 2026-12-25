@@ -8,6 +8,7 @@ import { ActiveCall } from "./ActiveCall";
 import { DeclineCall } from "./DeclineCall";
 import { AnswerIcon, IncomingCall } from "./IncomingCall";
 import { clearNotifications } from "./closedRing";
+import { RingtoneChoice } from "./RingtoneChoice";
 import { RingWhenClosed } from "./RingWhenClosed";
 import { onTime, readyToRing } from "./ringing";
 import { openFresh } from "@/lib/openFresh";
@@ -88,6 +89,9 @@ export function FamilyPhone({ name, people }: { name: string; people: { name: st
           </li>
         ))}
       </ul>
+      <div className="w-full max-w-md">
+        <RingtoneChoice />
+      </div>
       <button
         type="button"
         onClick={async () => {

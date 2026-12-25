@@ -10,6 +10,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 
+from . import clock
 from .backend import Backend
 from .location import match_location
 from .notes import (
@@ -399,7 +400,16 @@ class CallController:
             say += ". Then ask if she has any question."
         if result.advice and result.level != TriageLevel.AMBER:
             say += f" Note from the clinic system: {result.advice}"
-        return say
+        return say + (self._for_today() if result.level != TriageLevel.RED else "")
+
+    def _for_today(self) -> str:
+        """For her goodbye: what the day or the hour asks for, and she has not said yet."""
+        if self.call_type != CallType.CHECKIN:
+            return ""
+        at, said = clock.now(), " ".join(text for kind, text in self.talk() if kind == "said")
+        o = clock.occasion(at.date(), self.patient)
+        wish = f' It is {o.name}, and you have not said it yet: in your goodbye, wish her "{o.wish}".' if o and not o.was_wished(said) else ""
+        return wish + (" It is night: your goodbye sends her to bed." if clock.is_night(at) else "")
 
     def _staff(self) -> str:
         clinic = self.patient.clinic if self.patient else None
@@ -474,6 +484,8 @@ class CallController:
         """They have said if they can get to a hospital."""
         if "symptoms" in self._unsent:  # the line was down when they told us
             await self._record_symptoms([], None)
+        if self.triage and self.triage.level == TriageLevel.AMBER and not can_go_now and self.call_type != CallType.FAMILY_ALERT:
+            return self._told(await self._no_way_to_the_clinic())
         if self.triage and not self.red:
             say = ("No danger sign is recorded. If they told you about one, call record_symptoms with it now, then call get_help "
                    "again. If not, go on with the call.")
@@ -502,6 +514,19 @@ class CallController:
             "Then ask ONE question: are they at home now? If they are somewhere else, call record_location with the place. "
             + (STAY_WHILE_IT_RINGS if self.she_waits else "") if ask else self._last_words())) | {k: v for k, v in {
                 "hospital": h.hospital.name if h.hospital else "", "calling_now": h.family, "nurses_take_charge": h.staff}.items() if v}
+
+    async def _no_way_to_the_clinic(self) -> str:
+        """No danger sign, but she should be seen today and has nobody to bring her. On 25 December, 01:15, she was told "I can't send transport",
+        and the nurses never learned that she needs it."""
+        hers = next((t for t in reversed(self.heard) if can_go([("said", "Can you go there?"), ("heard", t)]) is False), "")
+        out = await self._record_symptoms([SymptomReport(code="other", present=True, confidence=1.0,
+                                                         patient_words=hers[:160] or "I have no way to get to the clinic today.")], None)
+        if self.red or "symptoms" in self._unsent:
+            return out["say_to_patient"]
+        return (f"Tell them, warmly, in two short sentences: they are not alone with this. {self._staff().capitalize()} can see now that they have no way "
+                "to come, and settle it with them when they call today. Never say \"I can't send transport\", promise no car and no hour, and say that if it "
+                "gets worse they call CareLine again at once, day or night. Then ask ONE question: is there somebody near, a neighbour or family, "
+                "who could bring them today?")
 
     async def _family_says(self, coming: bool) -> str:
         """On the call to her family the AI also uses get_help for their answer. What it hears back is about her, not about them."""

@@ -4,7 +4,7 @@ one hospital, and every query then runs inside that hospital's tenant context.""
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, text
@@ -27,6 +27,7 @@ from ..schemas import (
 from ..security import voice_service
 from ..services import audit, call_settings, clinical
 from ..services import help as getting_help
+from ..services.appointments import LAGOS
 
 router = APIRouter(prefix="/api/voice", tags=["voice"], dependencies=[Depends(voice_service)])
 ACTOR = "voice-agent"
@@ -42,11 +43,12 @@ async def _call(db: AsyncSession, call_id: uuid.UUID) -> Call:
 
 async def _patient_context(db: AsyncSession, pt: Patient) -> dict:
     """The patient as the voice agent's prompts need it (voice-agent schema.Patient)."""
+    today = datetime.now(LAGOS).date()
     hospital = await db.get(Hospital, pt.hospital_id)
     pg = (await db.execute(select(Pregnancy).where(Pregnancy.patient_id == pt.id)
                            .order_by(Pregnancy.created_at.desc()))).scalars().first()
     nxt = (await db.execute(select(Appointment.scheduled_for).where(
-        Appointment.patient_id == pt.id, Appointment.status == "scheduled", Appointment.scheduled_for >= date.today())
+        Appointment.patient_id == pt.id, Appointment.status == "scheduled", Appointment.scheduled_for >= today)
         .order_by(Appointment.scheduled_for).limit(1))).scalar_one_or_none()
     ec = (await db.execute(select(EmergencyContact).where(EmergencyContact.patient_id == pt.id))).scalars().first()
     return {
@@ -56,6 +58,7 @@ async def _patient_context(db: AsyncSession, pt: Patient) -> dict:
         "last_period": pg.lmp.isoformat() if pg else None, "due_date": pg.edd.isoformat() if pg else None,
         "delivery_date": pg.delivery_date.isoformat() if pg and pg.delivery_date else None,
         "next_visit": nxt.isoformat() if nxt else None,
+        "birthday": bool(pt.date_of_birth) and (pt.date_of_birth.month, pt.date_of_birth.day) == (today.month, today.day),
         "clinic": {"name": hospital.name, "address": hospital.address, "phone": hospital.phone},
         "emergency_contact": {"name": ec.name, "phone": ec.phone, "relationship": ec.relationship,
                               "language": ec.language} if ec else None,
