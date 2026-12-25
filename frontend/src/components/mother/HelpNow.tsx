@@ -40,22 +40,25 @@ export function HelpNow() {
     "": "",
     waiting: `CareLine calls ${who} if you cannot go`,
     calling: `CareLine is calling ${who} right now`,
+    talking: `CareLine is talking to ${who} right now`,
+    silent: `${who} cannot hear CareLine ring. If you can, call ${who} yourself`,
     coming: `${who} is coming to bring you`,
     cannot: `${who} cannot come`,
     not_reached: `${who} did not answer yet`,
     hospital: "",
   }[help.family];
   const steps: { text: string; icon: string; done: boolean }[] = [
-    { text: help.nurse_seen ? "A nurse has seen your alert" : "Your nurses have been told", icon: "bell-fill", done: help.nurse_seen },
+    { text: help.nurse_seen ? "A nurse has your case" : `Your nurses are being called${help.also_asked.length ? `, and those of ${help.also_asked.join(" and ")}` : ""}`, icon: "bell-fill", done: help.nurse_seen },
     ...(help.can_go ? [{ text: "You are on your way to the hospital", icon: "geo-fill", done: true }] : family ? [{ text: family, icon: "people-fill", done: help.family === "coming" }] : []),
-    ...(help.staff_called ? [{ text: "The nurses were told that nobody is bringing you. Keep your phone near you.", icon: "hospital-fill", done: help.nurse_seen }] : []),
+    ...(help.staff_called ? [{ text: "The nurses were told that nobody is bringing you, and to take charge", icon: "hospital-fill", done: help.nurse_seen }] : []),
   ];
   return (
     <section aria-live="polite" className="rounded-[28px] bg-critical-container border-2 border-critical/40 p-gutter-md lg:p-gutter-lg flex flex-col gap-gutter-md">
       <div>
         <h2 className="font-headline text-headline-md text-on-critical-container">You are not alone. CareLine is getting you help.</h2>
         <p className="text-body-lg text-on-critical-container">
-          Go to <strong>{help.hospital.name}</strong>
+          {help.can_go || help.family === "coming" ? "You are going to " : "Do not go alone. If you are not on a call, press the red button and stay on the line. You will be brought to "}
+          <strong>{help.hospital.name}</strong>
           {help.hospital.address && `, ${help.hospital.address}`}.
         </p>
       </div>

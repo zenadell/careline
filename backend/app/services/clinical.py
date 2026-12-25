@@ -258,6 +258,16 @@ async def complete_call(db: AsyncSession, call: Call, *, summary: str, transcrip
                        entity_type="call", entity_id=call.id, details={"outcome": call.status})
 
 
+async def ai_has_left(db: AsyncSession, call: Call, *, summary: str, transcript: list[dict], outcome: str, actor: str) -> None:
+    """A nurse has come on the call, so it goes on without the AI. What was said until then is kept."""
+    if transcript and not call.transcript:
+        call.transcript = json.dumps(transcript[:500])
+    if outcome != "failed" and summary and not call.summary:
+        call.summary = summary
+    if call.decide_by:
+        await ingest_symptoms(db, call, [], actor=actor)
+
+
 async def _no_need_to_ring_again(db: AsyncSession, call: Call, *, anyway: bool) -> None:
     """She has had her check-in now, or said when to ring instead. A call back she asked for before it, or another try of a call she
     missed, would ask it all again."""

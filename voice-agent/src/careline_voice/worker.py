@@ -48,6 +48,7 @@ KEEP_TRYING = 24 * 60 * 6
 livekit_worker.WORKER_PONG_TIMEOUT = 8.0
 # She finishes her sentence when she is told to stop (steady_voice.py). LiveKit must not lose patience before that.
 speech_handle.INTERRUPTION_TIMEOUT = 15.0
+NURSE = "clinic-nurse"  # backend/app/services/webcall.py
 WAITS_FOR_HER, NOT_ANSWERED = 90.0, "not answered"  # seconds. If she picks up later than that, a new one is sent
 # Light enough for a village network, and still a clear voice. RED sends each piece twice, so a lost one is not missed.
 HER_VOICE = room_io.RoomOptions(audio_output=room_io.AudioOutputOptions(track_publish_options=rtc.TrackPublishOptions(
@@ -215,8 +216,30 @@ async def entrypoint(ctx: JobContext) -> None:
                     drop_reply=lambda: session.current_agent.drop_reply(),
                     connected=lambda: session.current_agent.connected(),
                     sign_of_life=lambda: session.current_agent.sign_of_life(),
-                    tell_now=lambda text: session.current_agent.tell_now(text))
+                    tell_now=lambda text: session.current_agent.tell_now(text), leave=lambda: ctx.shutdown("a nurse talks to her"))
     session.on("error", flow.on_error)
+
+    async def _tell_who_it_is() -> None:
+        who = "A nurse"
+        try:  # her name is never in the room, only the backend knows it
+            h = await asyncio.wait_for(backend.submit_help(controller.call_id, None), 2.5)
+            who = f"{h.nurse_name or who} from {h.nurse_at}" if h.nurse_at else h.nurse_name or who
+        except Exception:
+            log.exception("could not ask who the nurse is")
+        if any(p.identity == NURSE for p in ctx.room.remote_participants.values()):
+            flow.nurse_is_here(who)
+
+    def _somebody_joins(p: rtc.RemoteParticipant) -> None:
+        if p.identity == NURSE and call.call_type != CallType.FAMILY_ALERT:
+            jobs.append(asyncio.create_task(_tell_who_it_is()))
+
+    def _somebody_leaves(p: rtc.RemoteParticipant) -> None:
+        if p.identity == NURSE:
+            flow.nurse_is_gone()
+
+    jobs: list[asyncio.Task] = []
+    ctx.room.on("participant_connected", _somebody_joins)
+    ctx.room.on("participant_disconnected", _somebody_leaves)
 
     clinic_sound = ClinicSound(controller, call.clinic_sounds) if settings.background_sound and not ctx.is_fake_job() else None
 

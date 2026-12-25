@@ -287,14 +287,14 @@ def test_what_counts_as_saying_that_somebody_comes():
 
 async def test_nobody_is_said_to_be_coming_before_they_said_yes(her):
     out = await in_danger(her)
-    assert "Nobody has picked up yet" in out["say_to_patient"] and "Do not say goodbye yet" in out["say_to_patient"]
+    assert "Nobody has picked up yet" in out["say_to_patient"] and "no goodbye" in out["say_to_patient"]
     agent = CareLineAgent(her.c, "x", on_slip=lambda kind: None)
     for t in COMING:
         assert agent._slip(t, ended=True)[0] == "not_coming", t
     s, f, events = conversation(her)
     f.on_slip("not_coming")
     await asyncio.sleep(0.01)
-    assert "you are calling Chinedu Okafor (husband) right now" in s.told[-1]
+    assert "You are calling Chinedu Okafor (husband) right now" in s.told[-1]
     her.c.help = her.c.help.model_copy(update={"family_state": "coming"})
     assert all(agent._slip(t, ended=True) is None for t in COMING)
 
@@ -323,9 +323,8 @@ async def test_she_hears_what_becomes_of_the_call_to_him(her, state, words):
 
 async def test_she_is_not_left_alone_while_it_rings(her):
     await in_danger(her)
-    assert "Do not say goodbye yet" in her.c.finish_call("x") and not her.c.finished
-    her.c._ringing_since -= 100  # nobody picked up for so long
-    assert her.c.finish_call("x").startswith("Saved") and "not alone" in " ".join(her.c.finish_call("x").split())
+    for _ in range(30):  # however long it takes, and however often the AI wants to go
+        assert "no goodbye" in her.c.finish_call("x") and not her.c.finished
 
 
 async def test_a_yes_from_her_husband_reaches_her_while_he_is_still_talking(her, tmp_path):

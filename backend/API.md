@@ -90,6 +90,13 @@ The nearest hospital is worked out from the `latitude` and `longitude` in `/sett
 ended_at, status, summary, transcript}]` (what her family was told, and what they said) and `no_phone_line` (true while calls ring
 on `/mother` and `/family` instead of on real phones).
 
+**A nurse comes on the call:** `GET /phone` has, next to `ringing`, `wanted [{alert_id, need, rings, name, patient_id, weeks, signs, family,
+from_facility, waiting_seconds}]`: women in danger whom nobody has yet. `need: "join"` = she is on the line with the AI, and
+`POST /phone/join/{alert_id}` gives the pass for that same call (409: a colleague was faster, or she is not on the line any more);
+`need: "call"` = her call is over: acknowledge the alert and `POST /phone/call`. `rings: false` = a nurse here has taken the case and has not
+talked to her yet. A row with `from_facility` is a patient of another hospital whose nurses did not react (`patient_id` is null).
+`GET|PUT /phone/ring` lets this computer or phone ring while CareLine is closed, like for the mother and the family.
+
 **Callback requests:** an alert with `source: "callback_request"` was raised by the mother from her portal, not by a
 call. Its `call_id`, and `call` and `assessment` on the detail, are `null`; her words are in `request_reason`.
 
@@ -133,7 +140,8 @@ registered to her own phone number, across hospitals.
 
 Help, day or night: `POST /call/help` ("I need help now": opens an emergency call and gives the pass to join it),
 `POST /call/where {latitude, longitude}` (only after she agreed to share it), `GET /help` (what CareLine is doing for her
-right now: which hospital, whether her family is coming, whether a nurse has seen it).
+right now: which hospital, whether her family is coming (`family` can also be `talking`, or `silent`: nothing rings at their side), whether a
+nurse has her case, and `also_asked`: the other hospitals that ring).
 Calls on her screen: `GET /call`, `POST /call/answer`, `POST /call/decline`.
 
 ## Family portal: `/api/v1/family/...`

@@ -24,6 +24,8 @@ export interface BLoginResult {
 
 /** What her family said when CareLine rang them. "": not rung. "hospital": the nearer hospital has taken charge instead. */
 export type BFamily = "" | "waiting" | "calling" | "coming" | "cannot" | "not_reached" | "hospital";
+/** The same at this moment. "silent": their CareLine page is closed and may not ring, so nothing can be heard there. */
+export type BFamilyNow = BFamily | "talking" | "silent";
 
 /** What CareLine is doing for her after a danger sign (GET /mother/help). */
 export type BHelp =
@@ -32,10 +34,11 @@ export type BHelp =
       active: true;
       since: string;
       can_go: boolean | null;
-      family: BFamily;
+      family: BFamilyNow;
       family_name: string | null;
       staff_called: boolean;
       nurse_seen: boolean;
+      also_asked: string[];
       hospital: { name: string; address: string | null; phone: string | null };
     };
 
@@ -248,6 +251,21 @@ export interface BRinging {
   weeks: number | null;
   danger: boolean;
   seconds_left: number;
+}
+
+/** A woman in danger who needs a nurse now. `join`: she is on the line with the AI. `call`: her call is over, and nobody has her. */
+export interface BWanted {
+  alert_id: string;
+  need: "join" | "call";
+  /** False: a nurse here has taken the case, and has not talked to her yet. */
+  rings: boolean;
+  name: string;
+  patient_id: string | null;
+  weeks: number | null;
+  signs: string[];
+  family: string;
+  from_facility: string | null;
+  waiting_seconds: number;
 }
 
 export type BWhoAnswers = "nurse" | "ai";

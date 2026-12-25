@@ -83,7 +83,7 @@ async def test_newborn_danger_signs_mean_take_the_baby_now(backend, sign):
     """"The baby is not sucking well since last night" only got a call back later that day."""
     c = CallController(backend, CallType.CHECKIN, backend.patients["p_hauwa"])
     out = await c.record_symptoms([S(sign)])
-    assert out["level"] == "red" and "take the baby to" in out["say_to_patient"]
+    assert out["level"] == "red" and "the baby must be seen at" in out["say_to_patient"]
 
 
 def test_baby_movement_is_only_asked_when_it_can_be_felt(backend):
@@ -224,7 +224,7 @@ async def test_when_she_is_away_she_is_not_sent_to_the_clinic_at_home(checkin):
     out = await checkin.record_location("I dey Onitsha main market")
     assert "nearest hospital" in out["next"]
     out = await checkin.record_symptoms([S("vaginal_bleeding")])
-    assert "go to the nearest hospital or clinic to where they are now NOW" in out["say_to_patient"]
+    assert "at the nearest hospital or clinic to where they are now NOW" in out["say_to_patient"]
 
 
 def test_script_forbids_the_robotic_lines_it_used_to_teach(backend):
@@ -1038,7 +1038,7 @@ async def test_call_him_right_away_is_no_promise_and_she_is_not_left_in_silence(
     await checkin.record_symptoms([S("fainting")])
     s.says("If he is near you, please call him right away. He will help you.")
     await asyncio.sleep(0.09)
-    assert events == ["AI stopped without a question"] and "can they get there right now" in s.told[0]
+    assert events == ["AI stopped without a question"] and "who can bring them to the hospital" in s.told[0]
 
 
 async def test_captions_hide_the_models_stage_directions(checkin):

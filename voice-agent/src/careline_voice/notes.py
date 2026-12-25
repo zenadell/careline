@@ -178,11 +178,18 @@ def topic(p: Problem) -> str:
 
 
 _CAN_YOU_GO = _re(r"\b(you|she|he|they|una|anybody|anyone|someone|somebody)\b[^?]*\b(go|get|come|reach|leave|leaving|travel|bring|take|carry|make it)\b"
-                  r"[^?]*\?|\bhow (will|can) (you|she) get\b")
+                  r"[^?]*\?|\bhow (will|can) (you|she) get\b|"
+                  r"\b(anybody|anyone|someone|somebody|who|una)\b[^?]*\b(with|near|around|beside) (you|her)\b[^?]*\?")
+# "How do you expect me to get there right now?" (25 December, 08:06): that is a no.
+_HOW_COULD_I = _re(r"\bhow (do|can|will|would|could|am|should|on earth|una|you)\b[^.?!]*\b(i|me|we)\b[^.?!]*\b(go|get|reach|move|waka|come|make it|walk)\b")
 _NO_WAY = _re(r"\b(can['’]?t|cannot|can not|no fit|not able|unable|no way|won['’]?t|nobody|no ?one|no body|too weak|no (car|money|transport|"
               r"bike|means)|don['’]?t have (a |any )?(car|money|transport|means))\b")
 _ON_MY_WAY = _re(r"\b(i|we) (can|fit|will|go go|dey go|dey come|dey leave)\b|\b(going|leaving|coming|on (my|our|the) way)\b|\bi['’]?ll\b|"
                  r"\b(husband|brother|sister|neighbou?r|somebody|someone) (will|can|is going to|go|fit) (take|bring|carry|drive)\b")
+
+
+_WITH_YOU = _re(r"\b(with|near|around|beside) (you|her)\b")
+_BRINGS = _re(r"\b(go|get|come|reach|leave|leaving|travel|bring|take|carry|drive|make it)\b")
 
 
 # "Oh, you have to go?" - "Yeah." She wants to hang up. On 24 December, 18:43, the nurses read that she was coming, and nobody rang her husband.
@@ -197,8 +204,10 @@ def can_go(talk: Sequence[tuple[str, str]]) -> bool | None:
         answer = _NO_PROBLEM.sub("", answer)
         if not answer or not _CAN_YOU_GO.search(_OFF_THE_PHONE.sub("", question)):
             continue
-        if _NO_WAY.search(answer) or _NO.search(answer):
+        if _NO_WAY.search(answer) or _NO.search(answer) or _HOW_COULD_I.search(answer):
             out = False
+        elif _WITH_YOU.search(question) and not _BRINGS.search(question + answer):
+            continue  # "Yes, my sister": she is not alone. If they can go is not answered yet
         elif _ON_MY_WAY.search(answer) or _YES.search(answer):
             out = True
     return out

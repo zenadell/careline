@@ -97,14 +97,26 @@ def _gps(raw: str | None) -> Spot | None:
     return (at["lat"], at["lng"]) if at.get("accuracy", 0) <= GPS_IS_GOOD else None
 
 
+async def _on_the_map(db: AsyncSession) -> list[Hospital]:
+    return [h for h in (await db.execute(select(Hospital).where(Hospital.status == "approved"))).scalars()
+            if h.latitude is not None and h.longitude is not None]
+
+
+async def next_nearest(db: AsyncSession, home: Hospital, but: set, *, place: str = "", gps: str | None = None) -> Hospital | None:
+    """The nearest one that has not been asked yet. Where she is, or else where her own clinic is."""
+    hospitals = await _on_the_map(db)
+    spot = _gps(gps) or spot_of(place, hospitals) or ((home.latitude, home.longitude) if home.latitude is not None else None)
+    near = sorted((km(spot, (h.latitude, h.longitude)), h.name, h) for h in hospitals if h.id not in but) if spot else []
+    return near[0][2] if near and near[0][0] <= TOO_FAR else None
+
+
 async def nearest(db: AsyncSession, home: Hospital | None, *, place: str = "", at_home: bool = False,
                   gps: str | None = None) -> Destination:
     """`home`: the clinic she is registered with. At home, or with nothing known, that is where she goes."""
     here = _gps(gps)
     if home and (at_home or not place and here is None):
         return Destination(home, own=True)
-    hospitals = [h for h in (await db.execute(select(Hospital).where(Hospital.status == "approved"))).scalars()
-                 if h.latitude is not None and h.longitude is not None]
+    hospitals = await _on_the_map(db)
     said = spot_of(place, hospitals)
     if said and here and km(said, here) < TOO_FAR:
         said = None  # her phone knows it better

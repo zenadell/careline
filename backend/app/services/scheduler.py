@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, text
 
@@ -17,6 +17,7 @@ from .telephony import get_telephony
 
 log = logging.getLogger("careline.scheduler")
 CALL_NOW = "Call now (staff request)"
+THEN_LATER = timedelta(minutes=30)
 state = {"last_run": None, "last_error": None, "dispatched": 0}
 
 
@@ -35,6 +36,13 @@ async def _eligibility(db, fu: FollowUp, patient: Patient | None) -> str:
     if fu.call_type == "family_alert" and not await _whose_phone(db, fu, patient):
         return "no emergency contact"
     return ""
+
+
+async def on_a_call(db, patient_id) -> bool:
+    """Her phone rings already, or she is talking. On 25 December three check-ins of one mother rang in the same second."""
+    return (await db.execute(select(Call.id).where(
+        Call.patient_id == patient_id, Call.call_type != "family_alert", Call.status.in_(("ringing", "in_progress")),
+        Call.created_at > datetime.now(timezone.utc) - timedelta(hours=1)).limit(1))).first() is not None
 
 
 async def close_unfinished(ring_minutes: int) -> None:
@@ -77,6 +85,9 @@ async def run_once(limit: int = 20) -> int:
                 await audit.record(db, "follow_up.blocked", actor_type="system", actor_id="scheduler",
                                    hospital_id=hospital_id, entity_type="follow_up", entity_id=fu.id,
                                    details={"reason": problem})
+                continue
+            if fu.call_type == "checkin" and await on_a_call(db, patient.id):  # after that call it may not be needed any more
+                fu.status, fu.scheduled_at, fu.last_error = "scheduled", datetime.now(timezone.utc) + THEN_LATER, "she was on another call"
                 continue
             telephony = get_telephony(await _whose_phone(db, fu, patient))
             call = Call(hospital_id=hospital_id, patient_id=fu.patient_id, follow_up_id=fu.id, direction="outbound",

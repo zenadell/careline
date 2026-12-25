@@ -148,7 +148,12 @@ class Help(BaseModel):
     family: str = ""  # "Chinedu Okafor (husband)": is being rung right now
     family_name: str = ""  # the same, whatever has come of it
     family_state: str = ""  # ""|waiting|calling (it rings)|talking (they picked up)|coming|cannot|not_reached|hospital
+    family_hears: bool = True  # False: nothing rings where they are, so nobody should count on them
     staff: bool = False  # nobody can bring her: the nurses have been told to take charge
+    nurse: str = ""  # ""|asked (it rings, nobody has reacted)|joining (she comes on this call)|has_case (she has seen it)
+    nurse_name: str = ""
+    nurse_at: str = ""  # the facility whose nurses are asked, or have her
+    also_asked: list[str] = Field(default_factory=list)  # other hospitals that ring now, because nobody at her clinic reacted
     handed_over: bool = False  # `hospital` is not her own, and it has her details
 
 

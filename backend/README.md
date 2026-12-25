@@ -40,13 +40,23 @@ CareLine is the emergency line; nobody is sent to another number. `app/services/
 1. The rules engine says red. Her clinic is alerted at once, and the agent asks: can you come by yourself now?
 2. **Yes:** she is told which hospital. Her own if she is near it, otherwise the nearest one on CareLine (`places.py`): from
    where she says she is, else the position she shared, else her registered address.
-3. **No:** CareLine rings her husband or guardian, says what is wrong and where to take her. If she never answers the
+   Nobody in danger travels alone: "yes" means that somebody is with her who can bring her now.
+3. **A nurse, from the first second** (`app/services/nurse_wanted.py`): every open dashboard of her clinic rings, and the devices of its
+   nurses that said "Yes, ring here", also while CareLine is closed there. **Talk to her now** puts the nurse on the running call; the
+   AI says who it is and leaves. The first nurse gets her. No nurse after 35 seconds: the next nearest hospitals on CareLine, up to two,
+   get her case and ring too. Her call broke off and nobody has her: it rings on, and the button calls her.
+4. **No, she cannot:** CareLine rings her husband or guardian, says what is wrong and where to take her. If she never answers the
    question, this happens by itself after 3 minutes or when the call ends. She stays on the line and hears what really happens: that it
    rings, that he picked up, that he said yes. If she calls twice, he is rung once, about the newer call.
-4. **He does not pick up (60 seconds) or cannot come:** the staff get "Take charge now" at the top of their alerts, and
-   CareLine keeps ringing him until a nurse has the case.
-5. **Another hospital is nearer:** it gets the case with what she said, her age, weeks, language and phone numbers, and nothing else
+5. **He does not pick up (60 seconds) or cannot come:** the staff get "Take charge now" at the top of their alerts, and
+   CareLine keeps ringing him until a nurse has the case, every 10 seconds while she waits on the line. If his CareLine page is closed and
+   may not ring, nothing can be heard there: then she and the nurses are told so at once, and the nurses see his number.
+   The AI stays with her all that time (`../voice-agent`, "never alone").
+6. **Another hospital is nearer:** it gets the case with what she said, her age, weeks, language and phone numbers, and nothing else
    of her record. When it takes the case, her own clinic sees that.
+
+**Before real patients use it, a clinician has to approve** the rules in `app/rules/` and what the AI tells a woman to do while she waits
+(`../voice-agent/src/careline_voice/while_waiting.py`, with its sources).
 
 It cannot send an ambulance, and it knows only hospitals that are on CareLine and have set where they are.
 

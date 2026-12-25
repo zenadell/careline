@@ -36,6 +36,7 @@ STAYS_AWAKE = 240.0  # measured on 25 December: after four minutes without a cal
 WAKES_UP_IN = 28.0  # the website gives up on us after 30
 
 _lines: dict[str, "Line"] = {}
+_phone_rooms: dict[str, str] = {}  # call id -> room. Kept after the line is closed: a nurse may still be talking to her there
 _at_once: set[uuid.UUID] = set()  # these calls do not wait for the agent
 _awake_until = 0.0
 _tasks: set[asyncio.Task] = set()
@@ -157,6 +158,7 @@ class Line:
         r = await self._ours(question["method"], path, question["body"])
         if r.is_success and path.endswith("/inbound"):
             self.call_id, self.talking = r.json()["call_id"], True
+            _phone_rooms[self.call_id] = self.name.removeprefix("careline-line-")
         if r.is_success and path.endswith("/status"):
             self.talking = json.loads(question["body"]).get("status") == "in_progress"
         if r.is_success and path.endswith("/context"):
@@ -171,6 +173,11 @@ def open_line(key: str, call_id: str = "") -> Line:
         _lines[name] = line = Line(name, call_id)
         in_background(line.run())
     return _lines[name]
+
+
+def room_of_a_phone_call(call_id: str) -> str:
+    """The room of a call to the CareLine number. "" if this call is not one."""
+    return _phone_rooms.get(call_id, "")
 
 
 async def back_into_running_calls() -> None:

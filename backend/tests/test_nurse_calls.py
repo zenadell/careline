@@ -77,7 +77,7 @@ async def shown(nurse, call_id):
 # --- she calls -----------------------------------------------------------------------------------------------------------
 
 async def test_her_call_rings_at_the_clinic_and_the_nurse_talks_to_her(nurse, kemi, room):
-    assert (await nurse.get(PHONE)).json() == {"ringing": []}
+    assert (await nurse.get(PHONE)).json()["ringing"] == []
     who, call_id, out = await calls_for_help(kemi)
     assert who == HER and out["rings_for"] == nurse_calls.RINGS_FOR  # she is on the line, and no AI was sent
     room.add(HER)
@@ -88,7 +88,7 @@ async def test_her_call_rings_at_the_clinic_and_the_nurse_talks_to_her(nurse, ke
     r = await nurse.post(f"{PHONE}/{call_id}/answer")
     assert r.status_code == 200 and r.json()["token"] == f"{NURSE}:{call_id}"
     room.add(NURSE)
-    assert (await nurse.get(PHONE)).json() == {"ringing": []}
+    assert (await nurse.get(PHONE)).json()["ringing"] == []
     call = await shown(nurse, call_id)
     assert call["status"] == "in_progress" and call["nurse"] and not call["rings_clinic"]
     await asyncio.sleep(0.2)
@@ -180,7 +180,7 @@ async def test_only_her_own_clinic_and_only_staff_who_act(nurse, other_nurse, cl
     viewer = client()
     await nurse.get(PHONE)
     _, call_id, _ = await calls_for_help(kemi)
-    assert (await other_nurse.get(PHONE)).json() == {"ringing": []}
+    assert (await other_nurse.get(PHONE)).json() == {"ringing": [], "wanted": []}
     assert (await other_nurse.post(f"{PHONE}/{call_id}/answer")).status_code == 404
     assert (await viewer.get(PHONE)).status_code == 401
     assert (await nurse.post(f"{PHONE}/{call_id}/answer", csrf=False)).status_code == 403

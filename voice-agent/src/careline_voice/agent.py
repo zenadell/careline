@@ -87,6 +87,36 @@ def says_they_come_at(text: str, ended: bool = True) -> int | None:
     return None
 
 
+# "The nurses will call you", "go with any driver", "bye bye": on 25 December that was the end of the call for a woman whose water had broken.
+_BYE = re.compile(r"\b(good ?bye|bye( ?-?bye)?)\b|\btake care( now| of yourself)?\s*[.!,]|\btalk (to you )?(soon|later)\b", re.IGNORECASE)
+_NO_BYE = re.compile(r"(\b(not|never|no|without|before)|n['’]t)( \w+){0,4} (good ?bye|bye)", re.IGNORECASE)
+_WILL_BE_CALLED = re.compile(
+    r"\b(nurses?|clinic|hospital|they|somebody|someone|we|i|careline|doctor|midwife|centre)\b[^.!?]{0,40}?\b(will|(is|are) going to|go)( \w+)? "
+    r"(call|ring|phone|contact) you\b|\b(they|we|i|she|he)['’]ll( \w+)? (call|ring|phone|contact) you\b|"
+    r"\byou( will|['’]ll)( \w+)? be (called|rung|contacted)\b", re.IGNORECASE)
+_SENDS_OFF = re.compile(
+    r"\b(go|come|leave|travel|ride) (now |at once |straight away |there )*(together )?(with|by) (any|a|an|the|your|whoever|whichever|somebody|someone|anybody|anyone)\b"
+    r"[^.!?]*|\b(find|make) your( own)? way\b|\b(get|take|bring) yourself\b|\b(go|get|head|come|rush|run) (straight |now |quickly )*(to|for) (the |that |your )?"
+    r"(nearest )?(clinic|hospital|health cent\w+|emergency)\b[^.!?]*\b(now|right away|at once|immediately|yourself|quickly)\b", re.IGNORECASE)
+_ASKS_AGAIN = re.compile(r"\b(can|could|are|will) you (able to |be able to |manage to )?(get|go|come|reach|make it|travel|walk)\b[^.!?]*\b(there|clinic|hospital|health cent\w+|here)"
+                         r"\b[^.!?]*\?", re.IGNORECASE)
+
+
+def leaves_her_at(text: str, ended: bool = True, cannot_go: bool = True, has_a_nurse: bool = False) -> int | None:
+    """Where the sentence begins that would leave somebody in danger alone. `cannot_go`: they have said so, so nobody sends them off either."""
+    for m in re.finditer(r"[^.!?]+[.!?]*", text):
+        s = m[0]
+        if not ended and m.end() == len(text) and s.rstrip()[-1:] not in tuple(".!?"):
+            break
+        if cannot_go and _ASKS_AGAIN.search(s):
+            return m.start()
+        if "?" in s:
+            continue
+        if (_BYE.search(s) and not _NO_BYE.search(s) or not has_a_nurse and _WILL_BE_CALLED.search(s) or cannot_go and _SENDS_OFF.search(s)):
+            return m.start()
+    return None
+
+
 def says_all_well(text: str, ended: bool = True) -> bool:
     return all_well_at(text, ended) is not None
 
@@ -118,6 +148,7 @@ class CareLineAgent(Agent):
         self._on_sound, self._on_event = on_sound, on_event
         self._family_called = False
         self._on_slip, self._slips = on_slip, 0
+        self._stayed = 0  # how often it was kept from leaving her alone
         self._slipped = ""  # what was wrong with this turn, until the call flow is told
         self._sounding, self._got = False, 0.0  # her sound is coming in, and the seconds of it so far
         self._pieces: list[tuple[int, float]] = []  # for each piece of text: letters before it, and seconds of sound
@@ -210,6 +241,8 @@ class CareLineAgent(Agent):
     def _slip(self, said: str, ended: bool = False) -> tuple[str, int] | None:
         """Things she must never hear, and where in the text they begin."""
         c, passed = self.controller, self._passed
+        if c.nurse_here:
+            return ("code", m.start()) if (m := CODE.search(said)) else None
         if c.news and "news" not in passed and not c.finished:
             return "news", 0  # the AI does not know it yet: this turn is begun anew
         if m := CODE.search(said):
@@ -221,6 +254,10 @@ class CareLineAgent(Agent):
             return "all_well", at
         if c.nobody_is_coming_yet() and "not_coming" not in passed and (at := says_they_come_at(said, ended)) is not None:
             return "not_coming", at
+        alone = c.she_waits or c.in_danger and c.can_go is None and c.call_type != CallType.FAMILY_ALERT and not c.finished
+        if alone and "leaving" not in passed and self._stayed < 15 and (at := leaves_her_at(
+                said, ended, cannot_go=c.can_go is False, has_a_nurse=bool(c.help and c.help.nurse in ("has_case", "joining")))) is not None:
+            return "leaving", at
         if (m := PIDGIN.search(said, passed.get("pidgin", 0))) and speaks_english(c.heard):
             return "pidgin", sentence_start(said, m.start())
         return None
@@ -239,7 +276,7 @@ class CareLineAgent(Agent):
             voice.silence()
             gone = True
         if not gone:
-            self._slipped = {"all_well": "said_well", "not_coming": "said_coming"}.get(kind, "")  # she corrects herself afterwards
+            self._slipped = {"all_well": "said_well", "not_coming": "said_coming", "leaving": "said_leaving"}.get(kind, "")  # she corrects herself afterwards
             return False
         if kind == "disclaimer" or good and kind == "pidgin":
             self._on_event("nudge", "left out a robotic disclaimer" if kind == "disclaimer" else
@@ -253,7 +290,8 @@ class CareLineAgent(Agent):
     def _tell_slip(self) -> None:
         if self._slipped:
             kind, self._slipped = self._slipped, ""
-            self._slips += kind != "news"  # no mistake of the AI
+            self._slips += kind != "news" and not kind.endswith("leaving")  # no mistake of the AI, or one that is never let pass
+            self._stayed += kind.endswith("leaving")
             self._on_slip(kind)
 
     def _seconds_of(self, text: str, words: bool = True) -> float:
@@ -409,13 +447,14 @@ class CareLineAgent(Agent):
 
     @function_tool
     async def get_help(self, context: RunContext, can_go_now: bool, place: str = "") -> dict:
-        """After a danger sign: get them to a hospital. Call it as soon as they have said if they can get there now. If they cannot,
-        CareLine rings their family at once, and the nurses take charge if nobody can bring them.
+        """After a danger sign: get them help. Call it as soon as they have said if somebody with them can bring them to the hospital now. If not,
+        CareLine rings their family and the nurses at once, and you stay on the line until somebody has them. Call it again with true if
+        somebody turns up who brings them.
 
         Args:
-            can_go_now: True if they can get to the hospital now, by themselves or with somebody who is with them. False if they
-                cannot, or do not know how.
-            place: Where they are now, in their own words, if they told you that they are not at home.
+            can_go_now: True if they leave for the hospital now, with somebody who brings them. False if they are alone, cannot move, have
+                no transport, or do not know how.
+            place: Where they are now, in their own words, if they have told you.
         """
         out = await self.controller.get_help(can_go_now, place)
         await self._family_call()

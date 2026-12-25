@@ -33,4 +33,5 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
+markers = ["real_pages: look up if the family's page is open, instead of taking it for granted"]
 pythonpath = ["."]

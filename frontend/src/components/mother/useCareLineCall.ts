@@ -1,6 +1,6 @@
 "use client";
 
-import { RemoteAudioTrack, Room, RoomEvent, setLogLevel } from "livekit-client";
+import { type RemoteParticipant, RemoteAudioTrack, Room, RoomEvent, setLogLevel } from "livekit-client";
 import { useEffect, useRef, useState } from "react";
 import type { CallPass } from "@/lib/api/actions";
 import { errorMessage } from "@/lib/api/errors";
@@ -15,7 +15,9 @@ setLogLevel("silent");
 export type CallState = "connecting" | "ringing" | "talking" | "ended" | "error";
 /** Who is at the other end: her, a nurse of her clinic, or CareLine's AI. The backend gives them these names. */
 export type Other = "her" | "nurse" | "ai";
-const OTHERS: Record<string, Other> = { "web-caller": "her", "clinic-nurse": "nurse" };
+const NURSE = "clinic-nurse";
+const OTHERS: Record<string, Other> = { "web-caller": "her", [NURSE]: "nurse" };
+const AI_LEAVES_WITHIN = 10_000; // ms, after a nurse has come on the call
 export interface CallLine {
   id: string;
   mine: boolean;
@@ -34,6 +36,7 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
   const [other, setOther] = useState<Other | null>(null);
   const [lines, setLines] = useState<CallLine[]>([]);
   const [muted, setMuted] = useState(false);
+  const [handingOver, setHandingOver] = useState(false); // the AI is telling her that the nurse is here
   const [silent, setSilent] = useState(false); // this browser plays no sound before the page is touched
 
   useEffect(readyToRing, []); // for the music and the ringing they may hear first
@@ -41,6 +44,7 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
     let live = true;
     let noAgent: ReturnType<typeof setTimeout> | undefined;
     let hold: ReturnType<typeof setTimeout> | undefined;
+    let myTurn: ReturnType<typeof setTimeout> | undefined;
     const sounds: HTMLMediaElement[] = [];
     const steady = steadySound();
     let quiet = () => {}; // stops the ringing she hears while she waits
@@ -51,8 +55,10 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
       live = false;
       clearTimeout(noAgent);
       clearTimeout(hold);
+      clearTimeout(myTurn);
       quiet();
       steady.stop();
+      setHandingOver(false);
       setError(message);
       setState(next);
       void r.disconnect();
@@ -77,7 +83,21 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
     r.on(RoomEvent.AudioPlaybackStatusChanged, () => setSilent(!r.canPlaybackAudio));
     const touched = () => void r.startAudio().catch(() => {});
     addEventListener("pointerdown", touched);
-    r.on(RoomEvent.ParticipantDisconnected, () => stop("ended")); // they hung up, or the assistant said goodbye
+    const isAi = (p: RemoteParticipant) => p.isAgent || !(p.identity in OTHERS || /^(sip|phone)/.test(p.identity)); // she may be on an ordinary phone
+    const speak = () => {
+      if (!live || !myTurn) return;
+      clearTimeout(myTurn);
+      myTurn = undefined;
+      setHandingOver(false);
+      void r.localParticipant.setMicrophoneEnabled(true).catch(() => {});
+    };
+    // They hung up, or the assistant said goodbye. When a nurse has taken over, the assistant leaves and the two of them talk on.
+    r.on(RoomEvent.ParticipantDisconnected, () => {
+      const left = [...r.remoteParticipants.values()];
+      const people = left.filter((p) => !isAi(p));
+      if (r.localParticipant.identity === NURSE ? people.length === 0 : left.length === 0) return stop("ended");
+      if (people.length === left.length) speak();
+    });
     r.on(RoomEvent.Disconnected, () => stop("ended"));
     // Live captions: each spoken line grows as the words arrive.
     r.registerTextStreamHandler("lk.transcription", async (reader, from) => {
@@ -110,7 +130,11 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
         const pass = await join();
         if (!live) return;
         await r.connect(pass.url, pass.token);
-        await r.localParticipant.setMicrophoneEnabled(true);
+        if (pass.joins && [...r.remoteParticipants.values()].some(isAi)) {
+          setHandingOver(true);
+          setState("talking");
+          myTurn = setTimeout(speak, AI_LEAVES_WITHIN);
+        } else await r.localParticipant.setMicrophoneEnabled(true);
         if (!r.canPlaybackAudio) touched();
         if (sounds.length || !live) return;
         if (pass.rings_for) {
@@ -132,6 +156,7 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
       clearTimeout(t);
       clearTimeout(noAgent);
       clearTimeout(hold);
+      clearTimeout(myTurn);
       removeEventListener("pointerdown", touched);
       quiet();
       steady.stop();
@@ -147,6 +172,7 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
     lines,
     muted,
     silent,
+    handingOver,
     toggleMute: async () => {
       await room.current?.localParticipant.setMicrophoneEnabled(muted);
       setMuted(!muted);

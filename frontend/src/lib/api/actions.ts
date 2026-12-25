@@ -3,7 +3,7 @@
  * Every request goes through the /api proxy with the CSRF header (client-http.ts).
  */
 import type { FollowUp, NewFollowUpInput, NewPatientInput } from "../types";
-import type { BAlertNote, BAlertRow, BAppointment, BCallDetail, BFollowUp, BHelp, BLanguage, BLastFamilyCall, BLoginResult, BRinging, BRole, BSettings, BVoice, BWhoAnswers } from "./backend";
+import type { BAlertNote, BAlertRow, BAppointment, BCallDetail, BFollowUp, BHelp, BLanguage, BLastFamilyCall, BLoginResult, BRinging, BRole, BSettings, BVoice, BWanted, BWhoAnswers } from "./backend";
 import type { AdminCallSettings } from "./admin";
 import { call } from "./client-http";
 import { mapAppointment, mapFollowUp } from "./map";
@@ -76,21 +76,27 @@ export interface CallPass {
   token: string;
   /** Seconds it may ring at the other end first. */
   rings_for?: number;
+  /** The nurse comes on a call that is already going on. She is silent until the AI has said who is there, and has left. */
+  joins?: boolean;
 }
 export const ringingCall = (portal: PhonePortal) => call<{ ringing: boolean; nurse?: string | null; about?: string | null; last?: BLastFamilyCall | null }>("GET", `/${portal}/call`);
 export const answerCall = (portal: PhonePortal) => call<CallPass>("POST", `/${portal}/call/answer`);
 export const declineCall = (portal: PhonePortal) => call<{ ok: true }>("POST", `/${portal}/call/decline`);
 
 /** Ringing this phone while the page is closed (components/mother/closedRing.ts). */
-export const ringKey = (portal: PhonePortal) => call<{ key: string }>("GET", `/${portal}/ring`);
-export const ringThisPhone = (portal: PhonePortal, phone: { endpoint: string; p256dh: string; auth: string; show: boolean }) => call<{ ok: true }>("PUT", `/${portal}/ring`, phone);
+export type RingPortal = PhonePortal | "hospital";
+const ringAt = (portal: RingPortal) => (portal === "hospital" ? "/hospital/phone/ring" : `/${portal}/ring`);
+export const ringKey = (portal: RingPortal) => call<{ key: string }>("GET", ringAt(portal));
+export const ringThisPhone = (portal: RingPortal, phone: { endpoint: string; p256dh: string; auth: string; show: boolean }) => call<{ ok: true }>("PUT", ringAt(portal), phone);
 
 /* ---------- The clinic's own phone ---------- */
 
-export const callsAtTheClinic = (canTalk: boolean) => call<{ ringing: BRinging[] }>("GET", `/hospital/phone?can_talk=${canTalk}`);
+export const callsAtTheClinic = (canTalk: boolean) => call<{ ringing: BRinging[]; wanted: BWanted[] }>("GET", `/hospital/phone?can_talk=${canTalk}`);
 export const pickUp = (callId: string) => call<CallPass>("POST", `/hospital/phone/${callId}/answer`);
 export const letAiAnswer = (callId: string) => call<{ ok: boolean }>("POST", `/hospital/phone/${callId}/let-ai`);
 export const ringPatient = (patientId: string) => call<CallPass & { call_id: string }>("POST", "/hospital/phone/call", { patient_id: patientId });
+/** She is in danger and on the line with the AI: this nurse comes on the same call. */
+export const joinHerCall = (alertId: string) => call<CallPass & { call_id: string }>("POST", `/hospital/phone/join/${alertId}`);
 /** Also asked when she has hung up: `talked` tells whether she had picked up. */
 export const nurseHangsUp = (callId: string) => call<{ talked: boolean }>("POST", `/hospital/phone/${callId}/hang-up`);
 export const saveCallNote = (callId: string, text: string) => call<{ ok: true }>("POST", `/hospital/phone/${callId}/note`, { text });

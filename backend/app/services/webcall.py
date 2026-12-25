@@ -24,7 +24,8 @@ HER, NURSE = "web-caller", "clinic-nurse"  # who is who in the room. HER is also
 
 
 def room_of(key: object) -> str:
-    return f"careline-web-{key}"
+    """Somebody who rang the CareLine number is in a room that LiveKit has made (reception.py)."""
+    return voice_line.room_of_a_phone_call(str(key)) or f"careline-web-{key}"
 
 
 def _room_config(place: str, key: str, metadata: dict):
@@ -39,7 +40,7 @@ def _room_config(place: str, key: str, metadata: dict):
     if place == "server":
         line = voice_line.open_line(key, metadata.get("call_id", ""))
         name, metadata = s.voice_server_agent_name, metadata | {"line": line.name}
-    return dict(empty_timeout=200 if place == "server" else 30, departure_timeout=5, max_participants=3,
+    return dict(empty_timeout=200 if place == "server" else 30, departure_timeout=5, max_participants=4,
                 agents=[api.RoomAgentDispatch(agent_name=name, metadata=json.dumps(metadata))])
 
 
@@ -50,7 +51,7 @@ def join_pass(place: str, key: str, metadata: dict) -> dict:
 
 def talk_pass(key: str, who: str) -> dict:
     """The same, for a call between a nurse and a patient: no voice agent is sent."""
-    return _pass(key, who, dict(empty_timeout=60, departure_timeout=20, max_participants=3))
+    return _pass(key, who, dict(empty_timeout=60, departure_timeout=20, max_participants=4))
 
 
 def _pass(key: str, who: str, config: dict) -> dict:
@@ -86,7 +87,9 @@ async def who_is_in(key: str) -> set[str] | None:
     s = get_settings()
     try:
         async with asyncio.timeout(8), api.LiveKitAPI(s.livekit_url, s.livekit_api_key, s.livekit_api_secret) as lk:
-            return {p.identity for p in (await lk.room.list_participants(api.ListParticipantsRequest(room=room_of(key)))).participants}
+            here = (await lk.room.list_participants(api.ListParticipantsRequest(room=room_of(key)))).participants
+            # Whoever is neither a nurse nor the AI is her, also on an ordinary phone, where LiveKit gives her another name.
+            return {p.identity if p.identity == NURSE else HER for p in here if p.kind != api.ParticipantInfo.Kind.AGENT}
     except api.TwirpError as e:
         return set() if e.code == "not_found" else None  # nobody has come yet, or everybody has left
     except Exception as e:

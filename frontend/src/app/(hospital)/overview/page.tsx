@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { ActivityCard } from "@/components/dashboard/ActivityCard";
 import { BubbleCluster, Card, CardHeader, Chip, RingStat, StatCard } from "@/components/dashboard/widgets";
+import { RingHere } from "@/components/hospital/RingHere";
 import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pill } from "@/components/ui/Pill";
 import { button } from "@/components/ui/button";
-import { getDashboard, listAlerts } from "@/lib/api";
+import { getCurrentUser, getDashboard, listAlerts } from "@/lib/api";
 
 /** Shows a signed-in person's own data, so it waits for the backend (no static shell). */
 export const instant = false;
@@ -13,7 +14,7 @@ export const instant = false;
 export const metadata = { title: "Dashboard — CareLine" };
 
 export default async function OverviewPage() {
-  const [stats, alerts] = await Promise.all([getDashboard(), listAlerts()]);
+  const [stats, alerts, me] = await Promise.all([getDashboard(), listAlerts(), getCurrentUser()]);
   const k = stats.kpis;
   const c = stats.charts;
   const tri = c.trimesters;
@@ -38,6 +39,8 @@ export default async function OverviewPage() {
           </>
         }
       />
+
+      {me.permissions.includes("alerts:act") && <RingHere />}
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className="xl:col-span-8 flex flex-col gap-5">
@@ -161,8 +164,8 @@ export default async function OverviewPage() {
           />
           {stats.recentCalls.length === 0 && <p className="text-body-md text-text-secondary">No calls yet.</p>}
           <ul className="flex flex-col divide-y divide-outline-variant/70">
-            {stats.recentCalls.map((r) => (
-              <li key={r.patientName + r.time} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+            {stats.recentCalls.map((r, i) => (
+              <li key={i} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
                 <span className="w-9 h-9 rounded-full bg-soft-blush text-primary flex items-center justify-center shrink-0">
                   <Icon name="call" size={18} />
                 </span>

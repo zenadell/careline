@@ -30,7 +30,7 @@ const KINDS = {
   help: {
     join: callForHelp,
     label: "CareLine emergency line",
-    about: "Say what is happening and where you are. CareLine finds you the nearest hospital, and calls your family if you cannot go.",
+    about: "Say what is happening and where you are. If you are in danger, CareLine stays on the line until a nurse or your family has you.",
     ended: "The call has ended. If anything gets worse, press \"I need help now\" again.",
   },
   family: {
@@ -116,6 +116,11 @@ export function ActiveCall({ hospital, kind = "checkin", onEnd }: { hospital: st
             {(over || lines.length === 0) && (
               <p role="status" className="min-h-14 flex items-center font-label text-label-lg text-dark-wine">
                 {talking ? (nurse ? "Your nurse is on the line. Please speak." : "CareLine is about to speak…") : message}
+              </p>
+            )}
+            {talking && nurse && lines.length > 0 && (
+              <p role="alert" className="px-gutter-md py-2 rounded-full bg-success text-white font-label text-label-lg">
+                Your nurse is on the line now. Please speak.
               </p>
             )}
             {lines.length > 0 && (

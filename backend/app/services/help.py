@@ -4,6 +4,7 @@
 2. She can come by herself: she goes to her own clinic, or to the nearest CareLine hospital if she is somewhere else.
 3. She cannot: her family is rung at once and asked to bring her.
 4. The family cannot be reached, or cannot come: the staff are told to take charge, now.
+   All that time the AI stays on the line with her, and a nurse is asked to come on that call (nurse_wanted.py).
 5. The hospital she goes to is not her own: it gets what it needs to receive her, and nothing else of her file.
 
 Nobody answers the question "can you come?" (the line broke, she fainted): her family is rung anyway, FAMILY_WAITS later or
@@ -30,14 +31,17 @@ from ..models import (
     Notification,
     Patient,
     Pregnancy,
+    Session,
 )
 from ..rules.engine import SYMPTOM_CODES
 from ..rules.pregnancy import gestational_weeks
-from . import audit, places, sms
+from . import audit, nurse_wanted, places, sms
 
 FAMILY_WAITS = timedelta(minutes=3)
 PRESSES_AGAIN = timedelta(minutes=5)
 FAMILY_AGAIN, FAMILY_TRIES = timedelta(minutes=2), 3
+WHILE_SHE_WAITS, MORE_TRIES = timedelta(seconds=10), 8  # she is on the line and nobody has her: they are rung again at once
+PAGE_IS_OPEN = timedelta(minutes=2)
 
 
 def _now() -> datetime:
@@ -65,7 +69,10 @@ def _ring_soon(db: AsyncSession) -> None:
 # --- when the rules engine says red ------------------------------------------------------------------------------------
 
 async def prepare(db: AsyncSession, alert: Alert, call: Call) -> None:
-    """The family is not rung yet: first she is asked if she can come by herself. If that never gets an answer, they are."""
+    """A nurse is asked at once to come on the call. The family is not rung yet: first she is asked if somebody can bring her. If that
+    never gets an answer, they are."""
+    if call.call_type != "family_alert":
+        nurse_wanted.start(db, alert, call)
     if call.call_type == "family_alert" or not await contact_of(db, call.patient_id):
         return
     alert.family = "waiting"
@@ -82,10 +89,14 @@ async def where_to(db: AsyncSession, call: Call) -> places.Destination:
 
 async def arrange(db: AsyncSession, call: Call, can_go: bool | None, *, actor: str) -> dict:
     """What the voice agent may tell her. Everything in it has really happened."""
-    to = await where_to(db, call)
     alert = (await db.execute(select(Alert).where(Alert.call_id == call.id))).scalar_one_or_none()
+    if alert and alert.taken_by_id:  # a nurse there has her, wherever that is
+        to = places.Destination(await db.get(Hospital, alert.taken_by_id), own=alert.taken_by_id == alert.hospital_id)
+    else:
+        to = await where_to(db, call)
     out = {"hospital": {"name": to.hospital.name, "address": to.hospital.address, "phone": to.hospital.phone} if to.hospital else None,
-           "own": to.own, "km": to.km, "family": "", "family_name": "", "family_state": "", "staff": False, "handed_over": False}
+           "own": to.own, "km": to.km, "family": "", "family_name": "", "family_state": "", "family_hears": False,
+           "staff": False, "handed_over": False, "nurse": "", "nurse_name": "", "nurse_at": "", "also_asked": []}
     if alert is None or alert.severity != "red":
         return out
     was, alert.go_to_id = alert.go_to_id, to.hospital.id if to.hospital else None
@@ -97,16 +108,17 @@ async def arrange(db: AsyncSession, call: Call, can_go: bool | None, *, actor: s
         if can_go and fu:
             fu.status, fu.last_error, alert.family = "cancelled", "she can come by herself", ""
         elif not can_go:
+            nurse_wanted.start(db, alert, call)  # she may have said before that she could
             await _ring_family(db, alert, call, fu)
     contact = await contact_of(db, call.patient_id)
     if contact:
         out["family_name"] = f"{contact.name} ({contact.relationship})" if contact.relationship else contact.name
-        out["family_state"] = await _family_state(db, alert)
-        if alert.family == "calling":
+        out["family_state"], out["family_hears"] = await family_state(db, alert), await _hears_it_ring(db, contact)
+        if out["family_state"] == "calling":
             out["family"] = out["family_name"]
     out["staff"] = alert.take_over_at is not None
     out["handed_over"] = await _tell_the_other_hospital(db, alert, call, was, actor=actor)
-    return out
+    return out | await nurse_wanted.nurse_now(db, alert, call)
 
 
 async def family_calls(db: AsyncSession, alert: Alert) -> list[Call]:
@@ -115,12 +127,31 @@ async def family_calls(db: AsyncSession, alert: Alert) -> list[Call]:
                                   .order_by(Call.created_at))).scalars())
 
 
-async def _family_state(db: AsyncSession, alert: Alert) -> str:
-    """For her, who is waiting on the line: is the phone still ringing, or are they being told right now?"""
-    if alert.family != "calling":
+async def family_state(db: AsyncSession, alert: Alert) -> str:
+    """For her, who is waiting on the line: is the phone ringing, also for the second time, or are they being told right now?"""
+    if alert.family not in ("calling", "not_reached"):
         return alert.family
-    calls = await family_calls(db, alert)
-    return "talking" if calls and calls[-1].status == "in_progress" else "calling"
+    now = calls[-1].status if (calls := await family_calls(db, alert)) else ""
+    return {"in_progress": "talking", "ringing": "calling"}.get(now, alert.family)
+
+
+async def family_for_the_screens(db: AsyncSession, alert: Alert, contact: EmergencyContact | None) -> str:
+    """The same, for people who read it. "silent": CareLine rings, and nothing can be heard there."""
+    state = await family_state(db, alert)
+    return "silent" if state in ("calling", "not_reached") and contact and not await _hears_it_ring(db, contact) else state
+
+
+async def _hears_it_ring(db: AsyncSession, contact: EmergencyContact) -> bool:
+    """Does anything ring where they are? Always on a real phone line. Without one only if their CareLine page is open, or may ring while it
+    is closed. She must not be told to count on a phone that is silent."""
+    from .telephony import on_her_screen
+
+    if not on_her_screen(contact.phone):
+        return True
+    return (await db.execute(select(Session.id).where(
+        Session.portal == "family", Session.mother_phone_index.in_([i for i in (contact.phone_index, contact.guest_index) if i]),
+        Session.revoked_at.is_(None), Session.expires_at > _now(),
+        or_(Session.push_to.is_not(None), Session.last_seen_at > _now() - PAGE_IS_OPEN)).limit(1))).first() is not None
 
 
 async def _ring_family(db: AsyncSession, alert: Alert, call: Call, fu: FollowUp | None) -> None:
@@ -137,6 +168,9 @@ async def _ring_family(db: AsyncSession, alert: Alert, call: Call, fu: FollowUp 
         if older.family == "calling" or older.family == "waiting":
             older.family = "not_reached"
     db.add(Notification(hospital_id=alert.hospital_id, alert_id=alert.id, channel="call", recipient=contact.name, status="sent"))
+    if not await _hears_it_ring(db, contact):  # the staff do not wait until that call has rung for a minute
+        await audit.record(db, "help.family_hears_nothing", actor_type="system", hospital_id=alert.hospital_id, entity_type="alert", entity_id=alert.id)
+        await staff_must_act(db, alert)
     _ring_soon(db)
 
 
@@ -160,7 +194,7 @@ async def _stop_ringing(db: AsyncSession, alert: Alert) -> None:
 async def call_is_over(db: AsyncSession, call: Call, *, actor: str) -> None:
     """Her own call ended. Whoever did not get an answer to "can you come?" gets her family, and the other hospital the summary."""
     alert = (await db.execute(select(Alert).where(Alert.call_id == call.id))).scalar_one_or_none()
-    if alert is None or alert.severity != "red" or alert.status == "resolved":
+    if alert is None or alert.severity != "red" or alert.status == "resolved" or alert.taken_by_id:  # that nurse decides what is next
         return
     if alert.can_go is None and not alert.take_over_at and (alert.family == "waiting" or not alert.family):
         await _ring_family(db, alert, call, await _family_call(db, alert))
@@ -194,6 +228,7 @@ async def family_answered(db: AsyncSession, call: Call, fu: FollowUp | None, com
         return
     if coming is not False and alert.family == "coming":  # they said it during the call, and now it has ended, or broken off
         return
+    hers = await db.get(Call, alert.call_id) if alert.call_id else None
     alert.family = "coming" if coming else "cannot" if coming is False else "not_reached"
     await audit.record(db, f"help.family_{alert.family}", actor_type="service", actor_id=actor, hospital_id=alert.hospital_id,
                        entity_type="alert", entity_id=alert.id)
@@ -205,10 +240,12 @@ async def family_answered(db: AsyncSession, call: Call, fu: FollowUp | None, com
             await _stop_ringing(db, older)
             older.family, older.take_over_at = "coming", None
     elif alert.status != "resolved":
-        await staff_must_act(db, alert)
-        if coming is None and fu.attempts < FAMILY_TRIES:  # the staff know, and CareLine keeps trying
-            fu.status, fu.scheduled_at, fu.last_error = "scheduled", _now() + FAMILY_AGAIN, "no answer, will try again"
-    hers = await db.get(Call, alert.call_id) if alert.call_id else None
+        if not alert.taken_by_id:
+            await staff_must_act(db, alert)
+        she_waits = hers is not None and hers.status == "in_progress"
+        if coming is None and fu.attempts < (MORE_TRIES if she_waits else FAMILY_TRIES):  # the staff know, and CareLine keeps trying
+            fu.status, fu.scheduled_at = "scheduled", _now() + (WHILE_SHE_WAITS if she_waits else FAMILY_AGAIN)
+            fu.last_error = "no answer, will try again"
     if hers:
         await _tell_the_other_hospital(db, alert, hers, alert.go_to_id, actor=actor)
 
@@ -217,6 +254,8 @@ async def staff_must_act(db: AsyncSession, alert: Alert) -> None:
     if alert.take_over_at:
         return
     alert.take_over_at = _now()
+    if alert.call_id and not alert.parent_id:
+        nurse_wanted.start(db, alert, await db.get(Call, alert.call_id))
     db.add(Notification(hospital_id=alert.hospital_id, alert_id=alert.id, channel="dashboard", recipient="staff must take charge",
                         status="sent"))
     hospital = await db.get(Hospital, alert.hospital_id)
@@ -238,14 +277,41 @@ async def staff_have_it(db: AsyncSession, alert: Alert, *, closed: bool, actor: 
         home, case_id = uuid.UUID(json.loads(alert.handover)["from"]["id"]), alert.parent_id
     async with at_hospital(db, home):
         case = await db.get(Alert, case_id)
-        if case is None or not (closed or case.take_over_at):  # else somebody is on the way: nothing changes
+        nobody_yet = case is not None and (case.take_over_at or alert.parent_id and case.can_go is False and case.family != "coming")
+        if case is None or not (closed or nobody_yet):  # else somebody is on the way: nothing changes
             return
         if fu := await _family_call(db, case):
             fu.status, fu.last_error = "cancelled", "the nurses have taken charge"
-        if alert.parent_id and case.take_over_at:
-            case.family, case.take_over_at = "hospital", None
+        if alert.parent_id and nobody_yet:
+            case.family, case.take_over_at, case.taken_by_id = "hospital", None, alert.hospital_id
             await audit.record(db, "help.nearest_hospital_took_charge", actor_type="user", actor_id=actor, hospital_id=home,
                                entity_type="alert", entity_id=case.id)
+
+
+async def no_other_hospital(db: AsyncSession, case: Alert, *, but: uuid.UUID) -> None:
+    """A nurse has her. Whoever else was asked can stop, and reads why."""
+    for asked in case.also_asked:
+        if (at := uuid.UUID(asked["id"])) != but:
+            async with at_hospital(db, at):
+                theirs = (await db.execute(select(Alert).where(Alert.parent_id == case.id, Alert.status == "open"))).scalars().first()
+                if theirs:
+                    theirs.status, theirs.resolved_at, theirs.resolution_action = "resolved", _now(), "referred_to_hospital"
+                    theirs.resolution_note = "A nurse of another CareLine hospital is talking to her now."
+
+
+async def ask_the_next_hospital(db: AsyncSession, alert: Alert, call: Call) -> Hospital | None:
+    """Nobody at her clinic has reacted, and she cannot come by herself. None: there is no other one near her."""
+    home = await db.get(Hospital, alert.hospital_id)
+    asked = {alert.hospital_id, alert.go_to_id, *(uuid.UUID(a["id"]) for a in alert.also_asked)}
+    to = await places.next_nearest(db, home, asked, place="" if call.location_matched else call.location or "", gps=call.gps)
+    if to is None:
+        return None
+    alert.also_asked = [*alert.also_asked, {"id": str(to.id), "name": to.name}]
+    await _hand_over(db, alert, call, to.id, actor="nurse_wanted",
+                     why=f"Nobody at {home.name} has reacted yet, and she cannot come by herself. Please talk to her now.")
+    await audit.record(db, "help.next_hospital_asked", actor_type="system", actor_id="nurse_wanted", hospital_id=alert.hospital_id,
+                       entity_type="alert", entity_id=alert.id, details={"hospital": str(to.id), "name": to.name})
+    return to
 
 
 # --- what the clinic sees of all this -----------------------------------------------------------------------------------
@@ -262,11 +328,14 @@ async def what_was_done(db: AsyncSession, alert: Alert, call: Call | None) -> li
              "help.she_can_come": "She said that she can come by herself", "help.she_cannot_come": "She said that she cannot come by herself",
              "help.family_coming": f"{who} said yes: they bring her to {there}", "help.family_cannot": f"{who} cannot bring her",
              "help.family_not_reached": f"{who} could not be reached",
+             "help.family_hears_nothing": f"Nothing rings at {who}: their CareLine page is closed. Please ring them yourself",
              "help.nearest_hospital_took_charge": f"{there} has taken charge of her",
              "alert.handed_over": f"{there} got everything she said, because it is the nearest to her",
+             "call.nurse_joins": "A nurse pressed the button to talk to her", "call.joined_by_nurse": "The nurse came on her call and took over from the AI",
+             "help.next_hospital_asked": "Nobody here had reacted, so CareLine also asked {name}",
              "alert.acknowledged": "A nurse here took the case", "alert.resolved": "The case was closed"}
     ids = [str(alert.id)] + ([str(call.id)] if call else [])
-    out = [{"at": a.at, "text": words[a.action], "call_id": None} for a in (await db.execute(
+    out = [{"at": a.at, "text": words[a.action].replace("{name}", str((a.details or {}).get("name", "another hospital"))), "call_id": None} for a in (await db.execute(
         select(AuditLog).where(AuditLog.entity_id.in_(ids), AuditLog.action.in_(words)))).scalars()]
     for n in (await db.execute(select(Notification).where(Notification.alert_id == alert.id))).scalars():
         if n.recipient == "staff must take charge":
@@ -321,9 +390,18 @@ async def _tell_the_other_hospital(db: AsyncSession, alert: Alert, call: Call, w
                 old.resolution_action = "referred_to_hospital"
     if not to or to == home:
         return False
+    await _hand_over(db, alert, call, to, actor=actor, again=was != to)
+    if was != to:
+        await audit.record(db, "alert.handed_over", actor_type="service", actor_id=actor, hospital_id=home,
+                           entity_type="alert", entity_id=alert.id, details={"to_hospital": str(to)})
+    return True
+
+
+async def _hand_over(db: AsyncSession, alert: Alert, call: Call, to: uuid.UUID, *, actor: str, why: str = "", again: bool = False) -> None:
+    """`again`: she is sent there now, and may have been sent there before. `why`: the first thing they read."""
     await db.flush()
     handover, state = await _what_they_need(db, alert, call), (alert.can_go, alert.family, alert.take_over_at)
-    severity, explanation, parent = alert.severity, list(alert.explanation), alert.id
+    severity, explanation, parent = alert.severity, [why] * bool(why) + list(alert.explanation), alert.id
     async with at_hospital(db, to):
         theirs = (await db.execute(select(Alert).where(Alert.parent_id == parent).order_by(Alert.created_at.desc()))).scalars().first()
         if theirs is None:
@@ -340,10 +418,6 @@ async def _tell_the_other_hospital(db: AsyncSession, alert: Alert, call: Call, w
                 await db.flush()
                 sms.alert_soon(db, n, hospital.phone, "CareLine RED ALERT. A woman with a danger sign is being sent to you, the "
                                                       "nearest hospital. Open Alerts in CareLine.")
-        elif theirs.status == "resolved" and was != to:
+        elif theirs.status == "resolved" and again:
             theirs.status = "open"
         theirs.handover, (theirs.can_go, theirs.family, theirs.take_over_at) = handover, state
-    if was != to:
-        await audit.record(db, "alert.handed_over", actor_type="service", actor_id=actor, hospital_id=home,
-                           entity_type="alert", entity_id=alert.id, details={"to_hospital": str(to)})
-    return True

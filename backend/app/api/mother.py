@@ -183,7 +183,8 @@ async def help_on_the_way(p: Principal = Depends(mother), db: AsyncSession = Dep
         return {"active": False}
     to = await db.get(Hospital, a.go_to_id) if a.go_to_id else await db.get(Hospital, pt.hospital_id)
     contact = await getting_help.contact_of(db, pt.id)
-    return {"active": True, "since": a.created_at, "can_go": a.can_go, "family": a.family, "nurse_seen": a.status == "acknowledged" or a.family == "hospital",
+    return {"active": True, "since": a.created_at, "can_go": a.can_go, "family": await getting_help.family_for_the_screens(db, a, contact),
+            "also_asked": [x["name"] for x in a.also_asked], "nurse_seen": a.status == "acknowledged" or a.family == "hospital",
             "family_name": contact.name.split()[0] if contact else None, "staff_called": a.take_over_at is not None,
             "hospital": {"name": to.name, "address": to.address, "phone": to.phone}}
 

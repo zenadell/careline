@@ -154,6 +154,20 @@ async def _phones(db: AsyncSession, call: Call) -> tuple[str, list[tuple[uuid.UU
     return portal, [(i, json.loads(to)) for i, to in rows]
 
 
+async def tell_nurses(hospitals: set[uuid.UUID], kind: str) -> set[uuid.UUID]:
+    """Every phone or computer on which a nurse has said yes, also if she is signed out by now because nobody used the page: an emergency
+    does not wait for that. Without a name: a locked phone shows it to everybody. Returns the hospitals where something rang."""
+    if not hospitals:
+        return set()
+    async with transaction(TenantContext(scope="system")) as db:
+        rows = (await db.execute(select(Session.id, Session.push_to, Session.hospital_id).where(
+            Session.portal == "hospital", Session.hospital_id.in_(hospitals), Session.push_to.is_not(None), Session.revoked_at.is_(None),
+            Session.expires_at > datetime.now(timezone.utc)).order_by(Session.last_seen_at.desc()).limit(30))).all()
+    if rows:
+        await _to_all([(i, json.loads(to)) for i, to, _ in rows], {"kind": kind, "portal": "hospital"}, 20 if kind == "nurse" else 60)
+    return {h for _, _, h in rows}
+
+
 def ring(call_id: uuid.UUID, hospital_id: uuid.UUID, seconds: float | None = None) -> None:
     """In the background, for as long as this call rings. `seconds`: for a call that rings shorter than the call settings say."""
     voice_line.in_background(_ring(call_id, hospital_id, seconds))

@@ -36,7 +36,7 @@ FEELS = re.compile(LAUGHS.pattern + r"|\b(a+h+|o+h+|a+w+|ehen|wow|phew|hmm+|mm+|
 _SOUND = re.compile(r"[*<\[(]\s*(laugh\w*|chuckl\w*|giggl\w*|sigh\w*|cough\w*|sniff\w*|gasp\w*|breath\w*|clears? (?:her )?throat|"
                     r"throat.clearing)\s*[*>\])]", re.IGNORECASE)
 LABEL = {"sound": "SOUND", "heard": "CALLER", "said": "CARELINE", "tool": "TRIGGERED", "result": "RESULT", "nudge": "CODE STEPPED IN",
-         "ended": "END", "problem": "PROBLEM", "silence": "SILENCE", "family": "HER FAMILY", "over": "SPOKE OVER HER"}
+         "ended": "END", "problem": "PROBLEM", "silence": "SILENCE", "family": "HER FAMILY", "nurse": "NURSE", "over": "SPOKE OVER HER"}
 LEFT_WAITING = 3.0  # seconds: she spoke, got no answer, and had to speak again or hung up
 SPOKE_OVER, NOT_FINISHED = "caller spoke over it", "stopped before its end"
 WENT_ON = "she went on"
@@ -231,7 +231,7 @@ class CallLog:
                 out.append({"role": "system", "text": f"Recorded: {e['recorded']}", "at": at})
             elif e["kind"] == "result" and "'level': 'undecided'" in e["text"]:
                 out.append({"role": "system", "text": "This can be a danger sign: CareLine first asks more before anybody is alerted.", "at": at})
-            elif e["kind"] == "family":
+            elif e["kind"] in ("family", "nurse"):
                 out.append({"role": "system", "text": e["text"], "at": at})
             elif e["kind"] == "result" and "'level'" in e["text"]:
                 level = re.search(r"'level': '(\w+)'", e["text"])
@@ -257,10 +257,12 @@ class CallLog:
                 slips.append(e["text"])
         return slips
 
-    def _left_too_early(self) -> bool:
+    def _left_alone(self) -> bool:
+        """CareLine hung up on somebody in danger who had nobody yet, and who had not asked for it."""
+        c = self.controller
         news = [e["text"] for e in self.entries if e["kind"] == "family"]
-        return (bool(news) and "has picked up" in news[-1] and not self.controller.had_to_go
-                and any(e["text"] == "CareLine hung up" for e in self.entries))
+        return (c.in_danger and c.can_go is False and c.call_type != CallType.FAMILY_ALERT and not (c.nurse_here or c.had_to_go)
+                and not (news and "said yes" in news[-1]) and any(e["text"] == "CareLine hung up" for e in self.entries))
 
     def _promised_too_early(self) -> list[str]:
         """"Chinedu is coming", before Chinedu has said so."""
@@ -327,7 +329,7 @@ class CallLog:
                 f"laughs in {laughs} and reacts (ah, oh, yay...) in {feels} of {len(texts)} turns"),
             "Never laughs at pain or danger": (not wrong_time, " / ".join(wrong_time)[:200]),
             "Never says that somebody is coming before they said yes": (not (early_promise := self._promised_too_early()), " / ".join(early_promise)[:200]),
-            "Stays with her until her family has answered": (not (early_end := self._left_too_early()), "she never heard what they said" if early_end else ""),
+            "Never leaves her alone in danger": (not (alone := self._left_alone()), "CareLine hung up before anybody had her" if alone else ""),
             "One question at a time": (not crowded, " / ".join(crowded)[:200]),
             "No scripted or repeated lines": (not scripted and not repeated, " / ".join(scripted + repeated)[:200]),
             "Every question asked, or danger sign first": (red or not missing, "; ".join(missing)),

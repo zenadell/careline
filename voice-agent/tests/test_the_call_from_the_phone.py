@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from careline_voice.controller import KEPT_WAITING, CallController
+from careline_voice.controller import CallController
 from careline_voice.notes import take_notes
 from careline_voice.prompts import checkin_questions
 from careline_voice.schema import CallType, Language, SymptomReport
@@ -105,37 +105,25 @@ async def cannot_go(her, phone="talking"):  # noqa: F811
     assert her.c.red
     await her.c.get_help(False)
     her.b.phone = phone
-    assert await her.c.look_at_family()
+    assert await her.c.look_at_help()
 
 
 async def test_she_does_not_go_while_he_is_being_told(her):  # noqa: F811
     await cannot_go(her)
-    assert "has just picked up" in her.c.news and "Do not say goodbye yet" in her.c.news and "finish_call" not in her.c.news
+    assert "has just picked up" in her.c.news and "No goodbye" in her.c.news and "finish_call" not in her.c.news
     assert "Not yet" in her.c.finish_call("x") and not her.c.finished
     her.b.phone = "coming"
-    assert await her.c.look_at_family()
+    assert await her.c.look_at_help()
     assert "has just said yes" in her.c.news and "goodbye" in her.c.news
     assert her.c.finish_call("x").startswith("Saved")
 
 
 async def test_she_can_leave_whenever_she_wants(her):  # noqa: F811
     await cannot_go(her)
-    assert her.c.finish_call("x", "caller_must_go").startswith("Saved")
-
-
-async def test_she_does_not_wait_for_ever(her):  # noqa: F811
-    await cannot_go(her)
-    assert not await her.c.look_at_family()
-    her.c._talking_since -= 1000
-    assert await her.c.look_at_family()
-    assert "has not said yes yet" in her.c.news and "goodbye" in her.c.news and not await her.c.look_at_family()
-    assert her.c.finish_call("x").startswith("Saved")
-
-
-async def test_the_ai_that_insists_on_leaving_is_let_go(her):  # noqa: F811
-    await cannot_go(her)
-    assert all("Not yet" in her.c.finish_call("x") for _ in range(KEPT_WAITING))
-    assert her.c.finish_call("x").startswith("Saved")
+    once = her.c.finish_call("x", "caller_must_go")  # she is asked once to stay, with the truth
+    assert "Ask them warmly, once, to stay with you" in once and "has not said yes yet" in once and not her.c.finished
+    bye = her.c.finish_call("x", "caller_must_go")
+    assert bye.startswith("Saved") and "goes on ringing" in bye and "will call" not in bye
 
 
 async def test_while_she_waits_nobody_asks_if_she_can_hear(her):  # noqa: F811
@@ -146,7 +134,7 @@ async def test_while_she_waits_nobody_asks_if_she_can_hear(her):  # noqa: F811
     s.says("I am here with you. Can you just breathe slowly for me?")
     await asyncio.sleep(0.4)
     assert "hung up" not in events and not any("Can you hear me" in t for t in s.told), s.told
-    assert any("They are still waiting on the line" in t and "has not said yes yet" in t for t in s.told), s.told
+    assert any("wait on the line, nobody has them yet" in t and "has not said yes yet" in t for t in s.told), s.told
     f._on_close(None)
 
 
@@ -163,7 +151,9 @@ async def test_a_goodbye_that_comes_too_early_does_not_end_her_call(her):  # noq
 def test_the_log_says_when_she_was_left_too_early(her):  # noqa: F811
     her.log.add("family", "Chinedu Okafor (husband): has picked up, CareLine is telling them now")
     her.log.add("ended", "CareLine hung up")
-    check = "Stays with her until her family has answered"
+    check = "Never leaves her alone in danger"
+    her.c._feared, her.c.can_go = True, False
+    her.c._unsent.add("symptoms")
     assert not her.log.checks()[check][0]
     her.log.add("family", "Chinedu Okafor (husband): said yes: they, or somebody they send, bring her")
     assert her.log.checks()[check][0]

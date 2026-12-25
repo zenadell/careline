@@ -6,17 +6,18 @@ import { onTime, readyToRing, ring } from "@/components/mother/ringing";
 import { useCareLineCall } from "@/components/mother/useCareLineCall";
 import { Icon } from "@/components/ui/Icon";
 import { button, field } from "@/components/ui/button";
-import { callsAtTheClinic, letAiAnswer, nurseHangsUp, pickUp, ringPatient, saveCallNote } from "@/lib/api/actions";
-import type { BRinging } from "@/lib/api/backend";
+import { acknowledgeAlert, callsAtTheClinic, joinHerCall, letAiAnswer, nurseHangsUp, pickUp, ringPatient, saveCallNote } from "@/lib/api/actions";
+import type { BRinging, BWanted } from "@/lib/api/backend";
 import { ApiError, errorMessage } from "@/lib/api/errors";
 
 const CALL_HER = "careline:call-her";
+const RINGS_AGAIN = 45_000; // ms after "Not now", if still nobody has her
 interface Patient {
-  id: string;
+  id: string | null; // null: a patient of another facility, whose nurses did not react
   name: string;
 }
 /** Rings a patient from any page of the dashboard. The phone below does the rest. */
-export const callHerMyself = (patient: Patient) => dispatchEvent(new CustomEvent<Patient>(CALL_HER, { detail: patient }));
+export const callHerMyself = (patient: Patient & { id: string }) => dispatchEvent(new CustomEvent<Patient>(CALL_HER, { detail: patient }));
 
 /** A browser gives the microphone only to a secure page (https, or localhost), and only if the nurse has not refused it. */
 async function hasMicrophone(): Promise<boolean> {
@@ -33,10 +34,14 @@ const CARD = "fixed bottom-4 right-4 left-4 sm:left-auto sm:w-96 z-50 cl-card !r
 /**
  * The clinic's phone. It is on every page of the dashboard, so that a call goes on while the nurse opens the patient's file.
  * Patients who call ring here first, if the clinic has chosen so. If nobody picks up, the backend gives the call to the AI.
+ * A woman in danger always rings here, also while the AI is with her: the nurse comes on that same call.
  */
 export function ClinicPhone() {
   const [ringing, setRinging] = useState<(BRinging & { until: number })[]>([]);
-  const [talk, setTalk] = useState<{ with: Patient; callId?: string } | null>(null); // callId: her own call, that rang here
+  const [wanted, setWanted] = useState<BWanted[]>([]);
+  const [notNow, setNotNow] = useState<Record<string, number>>({}); // alert -> when it rings again
+  // callId: her own call, that rang here. alertId: she is on the line with the AI, and the nurse joins them
+  const [talk, setTalk] = useState<{ with: Patient; callId?: string; alertId?: string } | null>(null);
   const [signedOut, setSignedOut] = useState(false);
   const [canTalk, setCanTalk] = useState(true);
   const busy = talk !== null;
@@ -52,10 +57,13 @@ export function ClinicPhone() {
           if (!live) return;
           setSignedOut(false);
           setRinging(r.ringing.map((c) => ({ ...c, until: Date.now() + c.seconds_left * 1000 })));
+          setWanted(r.wanted);
+          setNotNow((all) => (Object.values(all).some((t) => t < Date.now()) ? Object.fromEntries(Object.entries(all).filter(([, t]) => t >= Date.now())) : all));
         },
         (e) => {
           if (!live) return;
           setRinging([]);
+          setWanted([]);
           setSignedOut(e instanceof ApiError && e.status === 401);
         },
       );
@@ -74,7 +82,7 @@ export function ClinicPhone() {
   }, []);
   const close = useCallback(() => setTalk(null), []);
 
-  if (talk) return <Talk key={talk.callId ?? talk.with.id} patient={talk.with} callId={talk.callId} onClose={close} />;
+  if (talk) return <Talk key={talk.callId ?? talk.alertId ?? talk.with.id} patient={talk.with} callId={talk.callId} alertId={talk.alertId} onClose={close} />;
   const call = ringing[0];
   if (call) {
     return (
@@ -91,6 +99,24 @@ export function ClinicPhone() {
       />
     );
   }
+  const needs = wanted.find((w) => !(w.alert_id in notNow));
+  if (needs) {
+    return (
+      <Wanted
+        key={needs.alert_id}
+        she={needs}
+        more={wanted.length - 1}
+        canTalk={canTalk}
+        onTalk={async () => {
+          const her = { id: needs.patient_id, name: needs.name };
+          if (needs.need === "join") return setTalk({ with: her, alertId: needs.alert_id });
+          await acknowledgeAlert(needs.alert_id).catch(() => {}); // a colleague was a second faster: she can still be called
+          setTalk({ with: her });
+        }}
+        onNotNow={() => setNotNow((all) => ({ ...all, [needs.alert_id]: Date.now() + RINGS_AGAIN }))}
+      />
+    );
+  }
   if (signedOut) {
     return (
       <div role="status" className={`${CARD} !border-warning/50`}>
@@ -100,6 +126,53 @@ export function ClinicPhone() {
     );
   }
   return null;
+}
+
+/** She is in danger and nobody has her yet. This rings until a nurse of any facility that was asked talks to her, or her family has said yes. */
+function Wanted({ she, more, canTalk, onTalk, onNotNow }: { she: BWanted; more: number; canTalk: boolean; onTalk: () => void; onNotNow: () => void }) {
+  const [heard, setHeard] = useState(true);
+  const first = she.name.split(" ")[0];
+  const onTheLine = she.need === "join";
+  useEffect(() => (she.rings ? ring(setHeard, `${first} is in danger`) : undefined), [first, she.rings]);
+  return (
+    <section role="alertdialog" aria-label={`${she.name} is in danger and needs a nurse now`} className={`${CARD} !border-critical`}>
+      <div className="flex items-center gap-gutter-md">
+        <span className="relative w-14 h-14 shrink-0">
+          {she.rings && <span aria-hidden="true" className="absolute inset-0 rounded-full bg-critical/40 cl-pulse-ring" />}
+          <span className="relative w-14 h-14 rounded-full bg-critical text-on-critical flex items-center justify-center">
+            <Icon name="emergency" size={28} />
+          </span>
+        </span>
+        <div className="min-w-0">
+          <p className="font-headline text-headline-md text-on-surface">{she.name} needs a nurse now</p>
+          <p className="text-body-md text-text-secondary">
+            {onTheLine ? "She is on the line with CareLine’s AI" : "Her call is over, and nobody has her yet"}
+            {she.weeks !== null && ` • ${she.weeks} weeks pregnant`}
+          </p>
+        </div>
+      </div>
+      <div className="px-3 py-2 rounded-xl bg-critical-container text-on-critical-container flex flex-col gap-1">
+        <p className="font-label text-label-md first-letter:uppercase">{she.signs.join(", ") || "Danger sign"}</p>
+        <p className="text-body-md">She cannot be left alone. {she.family}</p>
+        {she.from_facility && <p className="text-body-md">She is a patient of {she.from_facility}. Nobody there has reacted yet, or you are nearer to her.</p>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={onTalk} disabled={!canTalk} className={`${button.primary} flex-1 min-h-12 !bg-critical !text-on-critical`}>
+          <Icon name="call" size={20} /> {onTheLine ? "Talk to her now" : "Call her now"}
+        </button>
+        <button type="button" onClick={onNotNow} className={`${button.secondary} min-h-12`}>Not now</button>
+      </div>
+      {!canTalk && <p className="text-body-sm text-critical">This browser does not give this page the microphone. Allow it next to the address, or open this page in Chrome on the computer.</p>}
+      <p role="status" className="text-body-sm text-text-secondary">
+        {she.rings
+          ? onTheLine ? "You come on the same call. The AI tells her who you are, and leaves." : "It stops here when you press the button."
+          : "A nurse here has taken this case, and has not talked to her yet."}
+        {more > 0 && ` ${more} more ${more === 1 ? "woman needs" : "women need"} a nurse.`}
+        {she.rings && !heard && " Click anywhere to hear it ring."}{" "}
+        <Link href={`/alerts/${she.alert_id}`} className="font-label text-primary underline">Open the alert</Link>
+      </p>
+    </section>
+  );
 }
 
 function Ringing({ call, more, canTalk, onPickUp, onLetAi }: { call: BRinging & { until: number }; more: number; canTalk: boolean; onPickUp: () => void; onLetAi: () => void }) {
@@ -146,7 +219,7 @@ function Ringing({ call, more, canTalk, onPickUp, onLetAi }: { call: BRinging & 
   );
 }
 
-function Talk({ patient, callId, onClose }: { patient: Patient; callId?: string; onClose: () => void }) {
+function Talk({ patient, callId, alertId, onClose }: { patient: Patient; callId?: string; alertId?: string; onClose: () => void }) {
   const id = useRef<string>(undefined); // once it is hers
   const gone = useRef(false); // she hung up before it was ringing
   const join = useCallback(async () => {
@@ -155,12 +228,12 @@ function Talk({ patient, callId, onClose }: { patient: Patient; callId?: string;
       id.current = callId;
       return pass;
     }
-    const pass = await ringPatient(patient.id);
+    const pass = await (alertId ? joinHerCall(alertId) : ringPatient(patient.id!));
     id.current = pass.call_id;
     if (gone.current) void nurseHangsUp(pass.call_id).catch(() => {});
     return pass;
-  }, [callId, patient.id]);
-  const { state, error, muted, toggleMute, hangUp } = useCareLineCall(join);
+  }, [callId, alertId, patient.id]);
+  const { state, error, muted, handingOver, toggleMute, hangUp } = useCareLineCall(join);
   const first = patient.name.split(" ")[0];
   const over = state === "ended" || state === "error";
   const [seconds, setSeconds] = useState(0);
@@ -194,7 +267,7 @@ function Talk({ patient, callId, onClose }: { patient: Patient; callId?: string;
   const says = {
     connecting: "Connecting…",
     ringing: `Ringing ${first}…`,
-    talking: `You are talking • ${clock}`,
+    talking: handingOver ? `CareLine is telling ${first} that you are here. You can hear both…` : `You are talking • ${clock}`,
     ended: talked === false ? `${first} did not pick up` : seconds ? `Call ended • ${clock}` : "Call ended",
     error: "Not connected",
   }[state];
@@ -212,15 +285,17 @@ function Talk({ patient, callId, onClose }: { patient: Patient; callId?: string;
           <p className="font-headline text-headline-md text-on-surface">{patient.name}</p>
           <p role="status" className="text-body-md text-text-secondary tabular-nums">{says}</p>
         </div>
-        <Link href={`/patients/${patient.id}`} className={button.small}>
-          Her file
-        </Link>
+        {(patient.id || alertId) && (
+          <Link href={patient.id ? `/patients/${patient.id}` : `/alerts/${alertId}`} className={button.small}>
+            {patient.id ? "Her file" : "The alert"}
+          </Link>
+        )}
       </div>
 
       {state === "error" && <p role="alert" className="text-body-md text-critical">{error}</p>}
       {!over && (
         <div className="flex gap-2">
-          <button type="button" aria-pressed={muted} onClick={() => void toggleMute()} disabled={state !== "talking"} className={`${button.secondary} flex-1 min-h-12`}>
+          <button type="button" aria-pressed={muted} onClick={() => void toggleMute()} disabled={state !== "talking" || handingOver} className={`${button.secondary} flex-1 min-h-12`}>
             <Icon name={muted ? "mic_off" : "mic"} size={20} /> {muted ? "Unmute" : "Mute"}
           </button>
           <button type="button" onClick={hangUp} className={`${button.primary} flex-1 min-h-12 !bg-critical !text-on-critical`}>

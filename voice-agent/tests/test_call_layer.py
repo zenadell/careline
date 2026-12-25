@@ -89,7 +89,7 @@ async def test_red_checkin_tells_patient_to_go_now_and_who_knows_about_it(backen
     out = await c.record_symptoms([S("severe_headache", **BAD), S("blurred_vision", conf=0.4), S("swelling_face_hands", **BAD)])
     assert out["level"] == "red"
     assert "Abakpa Primary Health Centre" in out["say_to_patient"]
-    assert "the nurses of Abakpa Primary Health Centre have just been told" in out["say_to_patient"]
+    assert "ringing the nurses of Abakpa Primary Health Centre right now. Nobody has picked up yet" in out["say_to_patient"]
     assert "follow-up" not in out["say_to_patient"]          # red is never delayed
     assert backend.alerts and backend.alerts[0]["patient_id"] == "p_amaka"
 

@@ -194,6 +194,9 @@ async def family_says(call_id: uuid.UUID, body: VoiceFamilyIn, db: AsyncSession 
 @router.post("/calls/{call_id}/complete")
 async def complete(call_id: uuid.UUID, body: VoiceCompleteIn, db: AsyncSession = Depends(get_db, scope="function")):
     call = await _call(db, call_id)
+    if call.joined_at:
+        await clinical.ai_has_left(db, call, summary=body.summary, transcript=body.transcript, outcome=body.outcome, actor=ACTOR)
+        return {"ok": True}
     await clinical.complete_call(db, call, summary=body.summary, transcript=body.transcript, outcome=body.outcome,
                                  actor=ACTOR, call_back_minutes=body.call_back_minutes, family_coming=body.family_coming)
     return {"ok": True}

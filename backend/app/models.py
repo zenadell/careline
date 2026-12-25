@@ -291,6 +291,7 @@ class Call(Base):
     gps: Mapped[str | None] = mapped_column(EncryptedText("calls.gps"))  # JSON, only if she shared it from her own phone
     outcome: Mapped[str] = mapped_column(String(30), default="")
     nurse_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))  # a nurse talks to her, not the AI
+    joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # she came on a call of the AI (services/nurse_wanted.py)
     rings_clinic_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # then the AI takes the call
     # A danger sign is recorded and she is being asked more about it. Whatever happens to the call, it is decided by then.
     decide_by: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -357,6 +358,8 @@ class Alert(Base):
     family: Mapped[str] = mapped_column(String(20), default="", server_default="")
     # ""|waiting|calling|coming|cannot|not_reached
     take_over_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # nobody can bring her: staff must act
+    taken_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("hospitals.id"))  # whose nurse has her
+    also_asked: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")  # [{"id", "name"}], if her own clinic did not react
     parent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)  # referral: the alert at her own clinic
     handover: Mapped[str | None] = mapped_column(EncryptedText("alerts.handover"))  # referral: what this facility needs, JSON
     created_at: Mapped[datetime] = _created()

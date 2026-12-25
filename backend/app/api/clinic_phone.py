@@ -6,15 +6,15 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import exists, select
+from sqlalchemy import exists, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..db import get_db
+from ..db import TenantContext, apply_context, get_db
 from ..models import Alert, Call, Hospital, Patient, Pregnancy
 from ..rules.pregnancy import gestational_weeks
-from ..schemas import CallHerIn, CallNoteIn, WhoAnswersIn
+from ..schemas import CallHerIn, CallNoteIn, RingIn, WhoAnswersIn
 from ..security import Principal, client_ip, limiter, require
-from ..services import audit, call_settings, nurse_calls, voice_line
+from ..services import audit, call_settings, nurse_calls, nurse_wanted, push, voice_line
 from ..services.appointments import LAGOS
 from ..services.telephony import on_her_screen
 
@@ -29,9 +29,10 @@ async def _audit(db: AsyncSession, p: Principal, request: Request, action: str, 
 
 @router.get("")
 async def phone(can_talk: bool = True, p: Principal = Depends(require("calls:read")), db: AsyncSession = Depends(get_db, scope="function")):
-    """Asked every few seconds by every open dashboard. `can_talk`: this browser may use a microphone."""
+    """Asked every few seconds by every open dashboard. `can_talk`: this browser may use a microphone. `wanted`: women in danger who need
+    a nurse now, most of them on the line with the AI."""
     if not p.can(MAY_TALK):
-        return {"ringing": []}
+        return {"ringing": [], "wanted": []}
     if can_talk:
         nurse_calls.at_a_screen(p.hospital_id)
     now = datetime.now(timezone.utc)
@@ -45,7 +46,27 @@ async def phone(can_talk: bool = True, p: Principal = Depends(require("calls:rea
         out.append({"call_id": str(call.id), "patient_id": str(call.patient_id), "name": name, "danger": in_danger,
                     "weeks": gestational_weeks(lmp, datetime.now(LAGOS).date()) if lmp else None,
                     "seconds_left": max(0, round((call.rings_clinic_until - now).total_seconds()))})
-    return {"ringing": out}
+    return {"ringing": out, "wanted": await nurse_wanted.at_this_facility(db)}
+
+
+@router.get("/ring")
+async def ring_key(p: Principal = Depends(require(MAY_TALK))):
+    """The key a browser needs before it lets us ring it while CareLine is closed."""
+    return {"key": push.public_key()}
+
+
+@router.put("/ring")
+async def ring_this_computer(body: RingIn, p: Principal = Depends(require(MAY_TALK)), db: AsyncSession = Depends(get_db, scope="function")):
+    """It rings when a patient is in danger and needs a nurse, also while nobody looks at CareLine."""
+    limiter.check(f"ring:{p.session_id}", 60, 3600)
+    await push.remember(db, p.session_id, body)
+    return {"ok": True}
+
+
+@router.post("/join/{alert_id}")
+async def join(alert_id: uuid.UUID, p: Principal = Depends(require(MAY_TALK)), db: AsyncSession = Depends(get_db, scope="function")):
+    """She is on the line with the AI and in danger: this nurse comes on the same call, and the AI leaves."""
+    return await nurse_wanted.join(db, alert_id, user_id=p.user_id, hospital_id=p.hospital_id)
 
 
 @router.post("/who-answers")
@@ -106,6 +127,9 @@ async def call_her(body: CallHerIn, request: Request, p: Principal = Depends(req
     busy = (await db.execute(select(Call).where(
         Call.patient_id == pt.id, Call.call_type != "family_alert", Call.status.in_(("ringing", "in_progress")),
         Call.created_at > datetime.now(timezone.utc) - timedelta(minutes=5)).limit(1))).scalar_one_or_none()
+    if busy and busy.status == "in_progress" and busy.nurse_id is None and (alert := (await db.execute(select(Alert.id).where(
+            Alert.call_id == busy.id, Alert.severity == "red", Alert.status != "resolved"))).scalar_one_or_none()):
+        return await nurse_wanted.join(db, alert, user_id=p.user_id, hospital_id=p.hospital_id)  # she is in danger, and the AI is with her
     if busy:
         raise HTTPException(409, f"{first} is on a call already." if busy.status == "in_progress" else
                             f"{first}'s phone is ringing already. Try again in a moment.")
@@ -118,9 +142,13 @@ async def call_her(body: CallHerIn, request: Request, p: Principal = Depends(req
 
 
 async def _own(db: AsyncSession, call_id: uuid.UUID, p: Principal) -> Call:
+    """The nurse's own call. It may be a patient of another facility, whose nurses did not react (nurse_wanted.py)."""
+    home = (await db.execute(text("SELECT call_hospital(:c)"), {"c": call_id})).scalar_one_or_none()
+    if home and home != p.hospital_id:
+        await apply_context(db, TenantContext(hospital_id=home, scope="service"))
     call = await _call(db, call_id)
     if call.nurse_id != p.user_id:
-        raise HTTPException(403, "This is not your call")
+        raise HTTPException(403, "This is not your call") if home == p.hospital_id else HTTPException(404, "Call not found")
     return call
 
 
@@ -136,6 +164,7 @@ async def hang_up(call_id: uuid.UUID, p: Principal = Depends(require(MAY_TALK)),
 async def note(call_id: uuid.UUID, body: CallNoteIn, request: Request, p: Principal = Depends(require(MAY_TALK)), db: AsyncSession = Depends(get_db, scope="function")):
     """What was said. Nothing is recorded, so this is all that stays of the call."""
     call = await _own(db, call_id, p)
-    call.summary = body.text
-    await _audit(db, p, request, "call.note", "call", call.id)
+    call.summary = f"{call.summary}\n\nThe nurse who took over: {body.text}" if call.joined_at and call.summary else body.text
+    await audit.record(db, "call.note", actor_type="user", actor_id=p.user_id, hospital_id=call.hospital_id, entity_type="call",
+                       entity_id=call.id, ip=client_ip(request))
     return {"ok": True}

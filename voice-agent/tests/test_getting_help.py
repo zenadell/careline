@@ -61,7 +61,7 @@ async def in_danger(backend, who="p_amaka", kind=CallType.CHECKIN):
 
 async def test_first_she_is_asked_if_she_can_go(backend):
     c, say = await in_danger(backend)
-    assert "Abakpa Primary Health Centre" in say and "can they get there right now" in say and "get_help" in say
+    assert "Abakpa Primary Health Centre" in say and "who can bring them there" in say and "get_help" in say
     assert "Chinedu" not in say  # nobody has been rung yet, so nobody is claimed
 
 
@@ -79,14 +79,15 @@ async def test_she_cannot_go_so_her_husband_is_called_while_she_is_on_the_line(b
     out = await c.get_help(False)
     assert out["calling_now"] == "Chinedu Okafor (husband)" and "You are calling Chinedu Okafor (husband) right now" in out["say_to_patient"]
     assert "at home now?" in out["say_to_patient"]  # he has to know where to go
-    assert "keep the phone near them" in (await c.record_location("I'm at home"))["next"]
+    hint = (await c.record_location("I'm at home"))["next"]
+    assert "stay on the line with them until somebody has them" in hint and "finish_call" not in hint
 
 
 async def test_she_is_in_another_town(backend):
     c, _ = await in_danger(backend)
     out = await c.get_help(False, "I'm in Nsukka, near the main market")
     say = out["say_to_patient"]
-    assert "Nsukka Demo Hospital, Enugu Road" in say and "has just received everything" in say and "Abakpa" not in say
+    assert "Nsukka Demo Hospital, Enugu Road" in say and "has just received everything" in say
     assert "at home now?" not in say and out["hospital"] == "Nsukka Demo Hospital"
 
 
@@ -101,14 +102,14 @@ async def test_a_place_nobody_knows_is_asked_once_more_and_never_twice(backend):
     c, _ = await in_danger(backend)
     assert "town or area" in (await c.record_location("by the big mango tree"))["next"]
     again = (await c.record_location("the big mango tree"))["next"]
-    assert "nearest hospital or clinic to where they are now" in again and "can they get there right now" in again
+    assert "nearest hospital or clinic to where they are now" in again and "who can bring them there" in again
 
 
 async def test_no_family_so_the_nurses_take_charge(backend):
     backend.patients["p_amaka"].emergency_contact = None
     c, _ = await in_danger(backend)
     out = await c.get_help(False)
-    assert out["nurses_take_charge"] and "to take charge now" in out["say_to_patient"] and "calling_now" not in out
+    assert out["nurses_take_charge"] and "rung right now, to take charge of them" in out["say_to_patient"] and "calling_now" not in out
 
 
 async def test_a_stranger_is_first_asked_where_they_are(backend):
@@ -122,9 +123,10 @@ async def test_the_line_is_down_and_nothing_is_claimed(backend, tmp_path):
     backend.down = True
     say = (await c.get_help(False))["say_to_patient"]
     assert "do not say that anybody was called" in say and "neighbour" in say and "Chinedu" not in say
+    assert c.she_waits and not await c.look_at_help()
     backend.down = False
-    await c.finish()  # after the call it is tried again, and then he is rung
-    assert backend.asked[-1] is False
+    assert await c.look_at_help()  # it is tried again every few seconds, and then he is rung
+    assert backend.asked[-1] is False and "line to the nurses is back" in c.news and "calling Chinedu" in c.news
 
 
 # --- the AI forgets the tool: the code does it --------------------------------------------------------------------------
@@ -141,6 +143,10 @@ async def test_the_line_is_down_and_nothing_is_claimed(backend, tmp_path):
     (ASK, "My sister will take me.", True),
     ("Somebody dey wey fit carry you go?", "Nobody dey.", False),
     (ASK, "Ah, is it that bad?", None),
+    ("Is anyone there with you?", "No, that's why I called.", False),  # 25 December, 08:06
+    ("Can you get there right now?", "How do you expect me to get there right now?", False),
+    ("Is somebody with you now?", "Yes, my sister.", None),  # she is not alone. If they can go is another question
+    ("Is somebody with you who can bring you there?", "Yes, my sister.", True),
     ("Are you at home now?", "No.", None),  # that is no answer to the question
     ("Oh, you have to go? No problem at all! If", "Yeah. Mhm.", None),  # 24 December, 18:43: she wanted to hang up, not to come
     ("Do you have to go? Or can somebody take you to the clinic now?", "Yes, my neighbour can take me.", True),
@@ -170,7 +176,8 @@ async def test_the_call_does_not_end_before_she_was_asked(backend):
     c, _ = await in_danger(backend)
     for _ in range(2):
         assert c.finish_call("Bad headache.").startswith("Not yet: this is a danger sign")
-    assert c.finish_call("Bad headache.").startswith("Saved")  # she will not say: her family is rung after the call (help.py)
+    out = await c.record_and_finish([], "Bad headache.")  # she does not say: then help is called while she is on the line, and not after it
+    assert out["say_to_patient"].startswith("Not yet") and "calling Chinedu" in out["say_to_patient"] and not c.finished
 
 
 # --- the call to her family ------------------------------------------------------------------------------------------------

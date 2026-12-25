@@ -476,10 +476,7 @@ async def call_now(patient_id: uuid.UUID, request: Request, p: Principal = Depen
     # audit lock in its own transactions) can claim it right away. Doing this from the request's
     # transaction, or from a background task that runs before that transaction ends, deadlocks.
     async with transaction(TenantContext(hospital_id=p.hospital_id)) as db:
-        busy = (await db.execute(select(Call.id).where(
-            Call.patient_id == patient_id, Call.call_type.in_(("checkin", "nurse")), Call.status.in_(("ringing", "in_progress")),
-            Call.created_at > datetime.now(timezone.utc) - timedelta(minutes=5)).limit(1))).first()
-        if busy:
+        if await scheduler.on_a_call(db, patient_id):
             raise HTTPException(409, "This patient is being called already. See the Calls page.")
         fu, pt = await _schedule(db, p, request, patient_id, datetime.now(timezone.utc), scheduler.CALL_NOW)
         row = _followup_row(fu, pt.full_name, pt.hospital_number)

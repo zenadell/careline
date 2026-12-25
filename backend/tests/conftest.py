@@ -53,6 +53,15 @@ def _reset_rate_limits():
     limiter.reset()
 
 
+@pytest.fixture(autouse=True)
+def the_familys_page_is_open(monkeypatch, request):
+    """So it rings where they are. `@pytest.mark.real_pages`: it is looked up."""
+    async def yes(db, contact):
+        return True
+    if "real_pages" not in request.keywords:
+        monkeypatch.setattr("app.services.help._hears_it_ring", yes)
+
+
 @pytest.fixture(scope="session")
 def app():
     from app.main import create_app

@@ -1,4 +1,4 @@
-import { ringKey, ringThisPhone, type PhonePortal } from "@/lib/api/actions";
+import { ringKey, ringThisPhone, type RingPortal } from "@/lib/api/actions";
 import { onIphone } from "./iphone";
 
 /** Ringing this phone while the CareLine page is closed: a notification, shown by public/sw.js. The backend sends it (services/push.py). */
@@ -10,14 +10,14 @@ const can = () => window.isSecureContext && "serviceWorker" in navigator && "Pus
 
 const bytes = (text: string) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
-async function tell(portal: PhonePortal, sub: PushSubscription, show: boolean) {
+async function tell(portal: RingPortal, sub: PushSubscription, show: boolean) {
   const { endpoint, keys } = sub.toJSON();
   if (!endpoint || !keys) throw new Error("This browser cannot be rung.");
   await ringThisPhone(portal, { endpoint, p256dh: keys.p256dh, auth: keys.auth, show });
 }
 
 /** Is it on? If it is, the backend hears it again: this may be a new sign-in on the same phone. */
-export async function closedRing(portal: PhonePortal): Promise<ClosedRing> {
+export async function closedRing(portal: RingPortal): Promise<ClosedRing> {
   const iphone = onIphone();
   if (iphone === "tab") return "add";
   if (!can()) return iphone ? "old" : "no";
@@ -30,7 +30,7 @@ export async function closedRing(portal: PhonePortal): Promise<ClosedRing> {
 }
 
 /** Needs a press on a button: browsers ask the person only then. One notification comes at once, so they see how it looks. */
-export async function ringWhenClosed(portal: PhonePortal): Promise<ClosedRing> {
+export async function ringWhenClosed(portal: RingPortal): Promise<ClosedRing> {
   if ((await Notification.requestPermission()) !== "granted") return Notification.permission === "denied" ? "blocked" : "off";
   await navigator.serviceWorker.register("/sw.js");
   const { pushManager } = await navigator.serviceWorker.ready;

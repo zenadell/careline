@@ -70,6 +70,7 @@ async def test_red_checkin_through_livekit_session(tmp_path):
         ("", [("get_help", {"can_go_now": False})]),
         ("I dey call Chinedu now now, make e carry you go.", [("finish_call", {  # his phone is still ringing
             "summary": "Too early."})]),
+        ("", [("finish_call", {"reason": "caller_must_go", "summary": "Too early, too."})]),  # she is asked once to stay
         ("", [("finish_call", {"reason": "caller_must_go", "summary": "Amaka reports severe headache and blurred vision. RED."})]),
         ("Ok, bye.", []),
     ])

@@ -229,7 +229,8 @@ class LocalBackend:
         out = Help(hospital=p.clinic if p and at_home else None, own=bool(p and at_home),
                    family=f"{contact.name} ({contact.relationship})" if contact and stuck else "", staff=stuck and not contact,
                    family_name=f"{contact.name} ({contact.relationship})" if contact else "",
-                   family_state="calling" if contact and stuck else "")
+                   family_state="calling" if contact and stuck else "", nurse="asked" if red else "",
+                   nurse_at=p.clinic.name if p and red else "")
         self._log_event(call_id, "help", {"can_go": can_go, **out.model_dump()})
         return out
 
