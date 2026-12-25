@@ -3,7 +3,7 @@
  * Every request goes through the /api proxy with the CSRF header (client-http.ts).
  */
 import type { FollowUp, NewFollowUpInput, NewPatientInput } from "../types";
-import type { BAlertNote, BAlertRow, BAppointment, BCallDetail, BFollowUp, BHelp, BLanguage, BLastFamilyCall, BLoginResult, BRinging, BRole, BSettings, BVoice, BWanted, BWhoAnswers } from "./backend";
+import type { BAlertNote, BAlertRow, BAppointment, BCallDetail, BFollowUp, BHelp, BLanguage, BLastFamilyCall, BLoginResult, BRinging, BRole, BSettings, BVoice, BWanted, BWithAi, BWhoAnswers } from "./backend";
 import type { AdminCallSettings } from "./admin";
 import { call } from "./client-http";
 import { mapAppointment, mapFollowUp } from "./map";
@@ -93,7 +93,7 @@ export const ringThisPhone = (portal: RingPortal, phone: { endpoint: string; p25
 
 /* ---------- The clinic's own phone ---------- */
 
-export const callsAtTheClinic = (canTalk: boolean) => call<{ ringing: BRinging[]; wanted: BWanted[] }>("GET", `/hospital/phone?can_talk=${canTalk}`);
+export const callsAtTheClinic = (canTalk: boolean) => call<{ ringing: BRinging[]; wanted: BWanted[]; with_ai?: BWithAi[] }>("GET", `/hospital/phone?can_talk=${canTalk}`);
 export const pickUp = (callId: string) => call<CallPass>("POST", `/hospital/phone/${callId}/answer`);
 export const letAiAnswer = (callId: string) => call<{ ok: boolean }>("POST", `/hospital/phone/${callId}/let-ai`);
 export const ringPatient = (patientId: string) => call<CallPass & { call_id: string }>("POST", "/hospital/phone/call", { patient_id: patientId });
@@ -137,7 +137,8 @@ export async function scheduleFollowUp(input: NewFollowUpInput): Promise<FollowU
 export const cancelFollowUp = (id: string) => call<{ ok: true }>("POST", `/hospital/follow-ups/${id}/cancel`);
 /** A patient is open on the screen: the AI may be asked to call her in a moment, so it wakes up now. */
 export const getAiReady = () => call<{ ok: true }>("POST", "/hospital/phone/ready");
-export const callNow = (patientId: string) => call<BFollowUp & { call_id: string | null }>("POST", `/hospital/patients/${patientId}/call-now`);
+/** `already`: her phone was ringing or she was talking, and this is that call. */
+export const callNow = (patientId: string) => call<{ call_id: string; already: boolean }>("POST", `/hospital/patients/${patientId}/call-now`);
 
 /* ---------- Alerts ---------- */
 
@@ -174,3 +175,5 @@ export const saveFacilitySettings = (input: Partial<Pick<BSettings, "checkin_tim
 
 export const saveMotherLanguage = (language: string) => call<{ ok: true }>("PATCH", "/mother/profile", { language });
 export const requestNurseCallback = () => call<{ ok: true; expected_within_minutes: number; message: string }>("POST", "/mother/callback-request", {});
+/** She pressed a call button, and this page could not start the call: her nurses are asked to ring her. */
+export const tellClinicItFailed = () => call<{ ok: true }>("POST", "/mother/callback-request", { could_not_call: true });

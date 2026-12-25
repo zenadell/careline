@@ -1,11 +1,13 @@
 """A nurse picks up a patient's call, or rings her (services/nurse_calls.py). LiveKit is replaced: `room` is who is in the call."""
 
 import asyncio
+from datetime import timedelta
 
 import pytest
 
 from app.services import nurse_calls, scheduler, voice_line, webcall
 from tests.conftest import by_sms, new_patient_body
+from tests.test_push import Browser, service  # noqa: F401
 
 H, M, PHONE = "/api/v1/hospital", "/api/v1/mother", "/api/v1/hospital/phone"
 HER, NURSE = webcall.HER, webcall.NURSE
@@ -137,7 +139,8 @@ async def test_the_nurse_can_send_her_to_the_ai_at_once(nurse, kemi, room):
     assert (await nurse.post(f"{PHONE}/{call_id}/let-ai")).json() == {"ok": False} and len(room.agents) == 1
 
 
-async def test_the_ai_answers_at_once_when_nobody_is_there_or_the_clinic_wants_it(nurse, kemi, room):
+async def test_the_ai_answers_at_once_when_nobody_is_there_or_the_clinic_wants_it(nurse, kemi, room, monkeypatch):
+    monkeypatch.setattr(nurse_calls, "SECOND_TAP", timedelta(0))  # four calls of their own, and not four taps for one
     assert (await calls_for_help(kemi))[0] == "ai"  # no dashboard is open
     await nurse.get(PHONE, params={"can_talk": "false"})
     assert (await calls_for_help(kemi))[0] == "ai"  # only a phone without a microphone
@@ -180,7 +183,7 @@ async def test_only_her_own_clinic_and_only_staff_who_act(nurse, other_nurse, cl
     viewer = client()
     await nurse.get(PHONE)
     _, call_id, _ = await calls_for_help(kemi)
-    assert (await other_nurse.get(PHONE)).json() == {"ringing": [], "wanted": []}
+    assert (await other_nurse.get(PHONE)).json() == {"ringing": [], "wanted": [], "with_ai": []}
     assert (await other_nurse.post(f"{PHONE}/{call_id}/answer")).status_code == 404
     assert (await viewer.get(PHONE)).status_code == 401
     assert (await nurse.post(f"{PHONE}/{call_id}/answer", csrf=False)).status_code == 403
@@ -262,3 +265,64 @@ async def test_a_real_phone_number_is_not_rung_through_the_screen(nurse, kemi, r
     monkeypatch.setattr(clinic_phone, "on_her_screen", lambda phone: False)
     r = await nurse.post(f"{PHONE}/call", {"patient_id": kemi.id})
     assert r.status_code == 409 and "ordinary phone" in r.json()["detail"]
+
+
+# --- 25 December: a mother called, and nobody at the clinic saw it --------------------------------------------------------
+
+async def test_however_often_she_taps_it_is_one_call(nurse, kemi, room, owner_db):
+    await nurse.get(PHONE)
+    taps = await asyncio.gather(*[kemi.post(f"{M}/call/help") for _ in range(10)])
+    assert {t.status_code for t in taps} == {200} and len({t.json()["token"] for t in taps}) == 1
+    assert all(0 < t.json()["rings_for"] <= nurse_calls.RINGS_FOR for t in taps)
+    call_id = taps[0].json()["token"].split(":")[1]
+    assert [c["call_id"] for c in (await nurse.get(PHONE)).json()["ringing"] if c["patient_id"] == kemi.id] == [call_id]
+    await nurse.post(f"{PHONE}/{call_id}/let-ai")
+    again = await kemi.post(f"{M}/call/help")  # the AI is on its way to her: not a second one
+    assert again.json()["token"] == f"ai:{call_id}" and len(room.agents) == 1
+    assert await owner_db.fetchval("SELECT count(*) FROM calls WHERE patient_id = $1::uuid", kemi.id) == 1
+
+
+async def test_it_rings_at_the_clinic_while_the_page_is_closed(nurse, kemi, room, service, owner_db):  # noqa: F811
+    who, first, _ = await calls_for_help(kemi)
+    assert who == "ai" and not service.got  # nobody can hear it: she does not wait
+    await owner_db.execute("UPDATE calls SET status = 'completed' WHERE id = $1::uuid", first)
+    computer = Browser("clinic")
+    assert (await nurse.put(f"{PHONE}/ring", computer.body)).status_code == 200
+    try:
+        who, call_id, _ = await calls_for_help(kemi)
+        assert who == HER
+
+        async def rung(what):
+            return service.kinds(computer) == what
+        await until(lambda: rung(["calling"]))
+        assert call_id in [c["call_id"] for c in (await nurse.get(PHONE)).json()["ringing"]]  # the nurse has tapped the notification
+        room.update({HER, NURSE})
+        assert (await nurse.post(f"{PHONE}/{call_id}/answer")).status_code == 200
+        await until(lambda: rung(["calling", "over"]))
+        assert (await nurse.post(f"{PHONE}/{call_id}/hang-up")).json() == {"talked": True}
+        clinic = await owner_db.fetchval("SELECT hospital_id FROM calls WHERE id = $1::uuid", call_id)
+        assert await nurse_calls.push.a_nurse_can_be_rung(clinic)
+        await owner_db.execute("UPDATE sessions SET last_seen_at = now() - interval '13 hours' WHERE push_to IS NOT NULL")
+        assert not await nurse_calls.push.a_nurse_can_be_rung(clinic)  # that computer is off by now: she would wait for nothing
+    finally:
+        await owner_db.execute("UPDATE sessions SET last_seen_at = now() WHERE push_to IS NOT NULL")
+        await owner_db.execute("UPDATE sessions SET push_to = NULL")
+
+
+async def test_the_nurse_sees_a_call_that_the_ai_has(nurse, kemi, room):
+    _, call_id, _ = await calls_for_help(kemi)  # no dashboard was open: the AI has it at once
+    seen = (await nurse.get(PHONE)).json()
+    assert call_id not in [c["call_id"] for c in seen["ringing"]]
+    assert {"patient_id": kemi.id, "name": "Kemi Rings", "call_id": call_id} in seen["with_ai"]
+
+
+async def test_her_phone_blocks_the_microphone_and_the_clinic_is_told(nurse, kemi):
+    """She pressed "I need help now" and no call could start. Before, nobody would have known."""
+    mine = lambda rows: [a for a in rows if a["patient_id"] == kemi.id]  # noqa: E731
+    assert (await kemi.post(f"{M}/callback-request", {})).status_code == 201
+    [first] = mine((await nurse.get(f"{H}/alerts")).json())
+    await nurse.post(f"{H}/alerts/{first['id']}/acknowledge")
+    for _ in range(3):  # she tries again
+        assert (await kemi.post(f"{M}/callback-request", {"could_not_call": True})).status_code == 201
+    [a] = mine((await nurse.get(f"{H}/alerts")).json())
+    assert a["status"] == "open" and a["explanation"][0].endswith("Ring her now.") and len(a["explanation"]) == 2

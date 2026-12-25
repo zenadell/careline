@@ -270,13 +270,13 @@ class RateLimiter:
     def __init__(self) -> None:
         self._hits: dict[str, deque[float]] = defaultdict(deque)
 
-    def check(self, key: str, limit: int, per_seconds: int) -> None:
+    def check(self, key: str, limit: int, per_seconds: int, say: str = "Too many attempts. Please wait and try again.") -> None:
         t = time.monotonic()
         q = self._hits[key]
         while q and q[0] <= t - per_seconds:
             q.popleft()
         if len(q) >= limit:
-            raise HTTPException(429, "Too many attempts. Please wait and try again.")
+            raise HTTPException(429, say)
         q.append(t)
 
     def reset(self) -> None:

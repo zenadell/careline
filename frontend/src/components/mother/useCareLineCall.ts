@@ -122,7 +122,7 @@ export function useCareLineCall(join: () => Promise<CallPass>) {
         (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach((t) => t.stop());
       } catch {
         return stop("error", window.isSecureContext
-          ? "Please allow the microphone for this page, then answer again."
+          ? "Your phone did not give CareLine the microphone. Allow it for this page, then try again."
           : "Browsers give the microphone only to a secure page (https, or localhost on the computer). Please answer there.");
       }
       if (!live) return;

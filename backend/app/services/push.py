@@ -154,6 +154,18 @@ async def _phones(db: AsyncSession, call: Call) -> tuple[str, list[tuple[uuid.UU
     return portal, [(i, json.loads(to)) for i, to in rows]
 
 
+def _nurses(hospitals: set[uuid.UUID]):
+    return (Session.portal == "hospital", Session.hospital_id.in_(hospitals), Session.push_to.is_not(None), Session.revoked_at.is_(None),
+            Session.expires_at > datetime.now(timezone.utc))
+
+
+async def a_nurse_can_be_rung(hospital_id: uuid.UUID) -> bool:
+    """Somebody there has said yes, and has used CareLine today. An older yes may be a computer that is switched off, and the patient waits."""
+    async with transaction(TenantContext(scope="system")) as db:
+        return (await db.execute(select(Session.id).where(
+            *_nurses({hospital_id}), Session.last_seen_at > datetime.now(timezone.utc) - timedelta(hours=12)).limit(1))).first() is not None
+
+
 async def tell_nurses(hospitals: set[uuid.UUID], kind: str) -> set[uuid.UUID]:
     """Every phone or computer on which a nurse has said yes, also if she is signed out by now because nobody used the page: an emergency
     does not wait for that. Without a name: a locked phone shows it to everybody. Returns the hospitals where something rang."""
@@ -161,10 +173,9 @@ async def tell_nurses(hospitals: set[uuid.UUID], kind: str) -> set[uuid.UUID]:
         return set()
     async with transaction(TenantContext(scope="system")) as db:
         rows = (await db.execute(select(Session.id, Session.push_to, Session.hospital_id).where(
-            Session.portal == "hospital", Session.hospital_id.in_(hospitals), Session.push_to.is_not(None), Session.revoked_at.is_(None),
-            Session.expires_at > datetime.now(timezone.utc)).order_by(Session.last_seen_at.desc()).limit(30))).all()
+            *_nurses(hospitals)).order_by(Session.last_seen_at.desc()).limit(30))).all()
     if rows:
-        await _to_all([(i, json.loads(to)) for i, to, _ in rows], {"kind": kind, "portal": "hospital"}, 20 if kind == "nurse" else 60)
+        await _to_all([(i, json.loads(to)) for i, to, _ in rows], {"kind": kind, "portal": "hospital"}, 20 if kind in ("nurse", "calling") else 60)
     return {h for _, _, h in rows}
 
 

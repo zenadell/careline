@@ -347,6 +347,7 @@ class PregnancyIn(Strict):
 
 class CallbackRequestIn(Strict):
     reason: str = Field(default="", max_length=300)
+    could_not_call: bool = False  # she pressed a call button, and her page could not start the call
 
 
 class PhonePositionIn(Strict):

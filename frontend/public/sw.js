@@ -5,13 +5,15 @@ const SAYS = {
   missed: { title: "You missed a call from CareLine", body: "Tap to see what is needed." },
   // At the clinic. "taken": a nurse talks to her, or her family has said yes.
   nurse: { title: "🚨 A patient needs a nurse now", body: "She is in danger and nobody has her yet. Tap to talk to her.", requireInteraction: true, vibrate: [600, 200, 600, 200, 600, 200, 600] },
+  calling: { title: "📞 A patient is calling your clinic", body: "Tap to pick up. If nobody does, CareLine’s AI answers her.", requireInteraction: true, vibrate: [400, 200, 400, 200, 400, 200, 400] },
+  over: { title: "The patient’s call has stopped ringing", body: "Tap to see your calls.", renotify: false, silent: true },
   taken: { title: "She is being helped", body: "Somebody has her now. Nothing to do for you.", renotify: false, silent: true },
   ready: { title: "CareLine can ring this phone", body: "It works like this when CareLine calls and the page is closed." },
 };
 
 // Safari (every browser on an iPhone too) takes its yes back when a message comes and nothing is shown, and it rings only for a new notification.
 const SAFARI = !/Chrome|Chromium|Firefox/.test(navigator.userAgent);
-const RINGS = ["ringing", "nurse"];
+const RINGS = ["ringing", "nurse", "calling"];
 const START = { family: "/family", hospital: "/overview" };
 /** Is this one of their pages? The dashboard has many, and every one of them rings. */
 const isTheirs = (portal, address) => {

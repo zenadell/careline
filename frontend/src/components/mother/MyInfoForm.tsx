@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { HoverCard } from "@/components/motion/Motion";
@@ -40,11 +41,9 @@ function Detail({ icon, label, value, mono }: { icon: string; label: string; val
 export function MyInfoForm({
   profile,
   languages,
-  clinicPhone,
 }: {
   profile: MotherProfile;
   languages: { code: string; label: string }[];
-  clinicPhone: string;
 }) {
   const router = useRouter();
   const p = profile;
@@ -105,11 +104,8 @@ export function MyInfoForm({
         <Detail icon="telephone-fill" label="Phone number for calls" value={p.phone} mono />
         <Detail icon="house-heart-fill" label="Home address" value={p.address} />
         <p className="p-gutter-md rounded-[20px] bg-peach-soft text-body-md text-on-surface">
-          To keep you safe, only your clinic can change your phone number, address or emergency contact. Call them on{" "}
-          <a href={`tel:${clinicPhone.replace(/\s/g, "")}`} className="font-mono font-semibold text-primary hover:underline">
-            {clinicPhone}
-          </a>
-          .
+          To keep you safe, only your clinic can change your phone number, address or emergency contact. {" "}
+          <Link href="/mother/call/clinic" prefetch={false} className="font-semibold text-primary underline">Call my clinic</Link>
         </p>
       </HoverCard>
 

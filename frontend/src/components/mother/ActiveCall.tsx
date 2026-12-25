@@ -5,7 +5,7 @@ import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { LogoMark } from "@/components/ui/Logo";
 import { Reveal } from "@/components/motion/Motion";
-import { answerCall, callForHelp } from "@/lib/api/actions";
+import { answerCall, callForHelp, tellClinicItFailed } from "@/lib/api/actions";
 import { ShareWhere } from "./ShareWhere";
 import { SleepingBaby } from "./SleepingBaby";
 import { useCareLineCall } from "./useCareLineCall";
@@ -33,6 +33,12 @@ const KINDS = {
     about: "Say what is happening and where you are. If you are in danger, CareLine stays on the line until a nurse or your family has you.",
     ended: "The call has ended. If anything gets worse, press \"I need help now\" again.",
   },
+  clinic: {
+    join: callForHelp,
+    label: "Your call to the clinic",
+    about: "Say what you need. If something is wrong, CareLine calls your nurses.",
+    ended: "The call has ended. You can call your clinic again at any time.",
+  },
   family: {
     join: () => answerCall("family"),
     label: "CareLine is calling for help",
@@ -49,6 +55,8 @@ export function ActiveCall({ hospital, kind = "checkin", onEnd }: { hospital: st
   const over = state === "ended" || state === "error";
   const nurse = other === "nurse" || kind === "nurse"; // a person, and not the AI
   const [seconds, setSeconds] = useState(0);
+  const sheCalls = kind === "help" || kind === "clinic";
+  const [told, setTold] = useState<boolean | null>(null); // her call did not start: does her clinic know?
   const captions = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -56,6 +64,9 @@ export function ActiveCall({ hospital, kind = "checkin", onEnd }: { hospital: st
     const t = setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => clearInterval(t);
   }, [talking]);
+  useEffect(() => {
+    if (state === "error" && sheCalls) tellClinicItFailed().then(() => setTold(true), () => setTold(false));
+  }, [state, sheCalls]);
   useEffect(() => {
     captions.current?.scrollTo({ top: captions.current.scrollHeight });
   }, [lines]);
@@ -139,7 +150,11 @@ export function ActiveCall({ hospital, kind = "checkin", onEnd }: { hospital: st
             <div className="flex flex-col gap-1">
               <div className="font-label text-label-md text-primary">{nurse && talking ? "You are talking to a nurse" : k.label}</div>
               <p className="text-body-sm text-text-secondary">
-                {nurse ? `This is a nurse from ${hospital}, not the AI assistant. This call is not recorded.`
+                {state === "error" && sheCalls
+                  ? told === null ? "Telling your clinic…"
+                    : told ? `${hospital} has been told to ring you. If you are in danger, do not wait for it: ask somebody near you to bring you to the hospital.`
+                    : "Your clinic could not be told, because this phone has no connection. If you are in danger, ask somebody near you to bring you to the hospital."
+                  : nurse ? `This is a nurse from ${hospital}, not the AI assistant. This call is not recorded.`
                   : state === "ringing" ? `${hospital} is being called for you. If you are in danger, keep this page open.`
                   : `You are speaking with CareLine's AI assistant for ${hospital}. ${k.about}`}
               </p>
@@ -154,9 +169,16 @@ export function ActiveCall({ hospital, kind = "checkin", onEnd }: { hospital: st
               Close
             </button>
           ) : over ? (
+            <div className="flex flex-col items-center gap-3">
+            {state === "error" && sheCalls && (
+              <button type="button" onClick={() => location.reload()} className="min-h-14 px-gutter-xl rounded-full bg-critical text-on-critical font-label text-label-lg inline-flex items-center gap-2">
+                <i className="bi bi-telephone-fill" aria-hidden="true" /> Try again
+              </button>
+            )}
             <Link href="/mother" className="min-h-14 px-gutter-xl rounded-full bg-primary text-on-primary font-label text-label-lg inline-flex items-center gap-2">
               <i className="bi bi-house-heart-fill" aria-hidden="true" /> Back to home
             </Link>
+            </div>
           ) : (
             <div className="flex items-start justify-center gap-gutter-xl">
               {control(muted ? "Unmute" : "Mute", muted ? "mic-mute-fill" : "mic-fill", muted, () => void toggleMute())}

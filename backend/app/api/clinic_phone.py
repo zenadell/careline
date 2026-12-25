@@ -14,7 +14,7 @@ from ..models import Alert, Call, Hospital, Patient, Pregnancy
 from ..rules.pregnancy import gestational_weeks
 from ..schemas import CallHerIn, CallNoteIn, RingIn, WhoAnswersIn
 from ..security import Principal, client_ip, limiter, require
-from ..services import audit, call_settings, nurse_calls, nurse_wanted, push, voice_line
+from ..services import audit, call_settings, nurse_calls, nurse_wanted, push, scheduler, voice_line
 from ..services.appointments import LAGOS
 from ..services.telephony import on_her_screen
 
@@ -30,9 +30,9 @@ async def _audit(db: AsyncSession, p: Principal, request: Request, action: str, 
 @router.get("")
 async def phone(can_talk: bool = True, p: Principal = Depends(require("calls:read")), db: AsyncSession = Depends(get_db, scope="function")):
     """Asked every few seconds by every open dashboard. `can_talk`: this browser may use a microphone. `wanted`: women in danger who need
-    a nurse now, most of them on the line with the AI."""
+    a nurse now, most of them on the line with the AI. `with_ai`: patients who called, and are talking to the AI."""
     if not p.can(MAY_TALK):
-        return {"ringing": [], "wanted": []}
+        return {"ringing": [], "wanted": [], "with_ai": []}
     if can_talk:
         nurse_calls.at_a_screen(p.hospital_id)
     now = datetime.now(timezone.utc)
@@ -46,7 +46,11 @@ async def phone(can_talk: bool = True, p: Principal = Depends(require("calls:rea
         out.append({"call_id": str(call.id), "patient_id": str(call.patient_id), "name": name, "danger": in_danger,
                     "weeks": gestational_weeks(lmp, datetime.now(LAGOS).date()) if lmp else None,
                     "seconds_left": max(0, round((call.rings_clinic_until - now).total_seconds()))})
-    return {"ringing": out, "wanted": await nurse_wanted.at_this_facility(db)}
+    with_ai = (await db.execute(select(Call.id, Call.patient_id, Patient.full_name).join(Patient, Patient.id == Call.patient_id).where(
+        Call.direction == "inbound", Call.status.in_(("ringing", "in_progress")), Call.nurse_id.is_(None), Call.rings_clinic_until.is_(None),
+        Call.created_at > now - timedelta(hours=1)).order_by(Call.created_at.desc()).limit(5))).all()
+    return {"ringing": out, "wanted": await nurse_wanted.at_this_facility(db),
+            "with_ai": [{"call_id": str(i), "patient_id": str(who), "name": name} for i, who, name in with_ai]}
 
 
 @router.get("/ring")
@@ -116,7 +120,8 @@ async def let_ai(call_id: uuid.UUID, p: Principal = Depends(require(MAY_TALK))):
 async def call_her(body: CallHerIn, request: Request, p: Principal = Depends(require(MAY_TALK)), db: AsyncSession = Depends(get_db, scope="function")):
     """A nurse rings a patient herself. Consent for automated calls is about the AI, not about her own nurse."""
     limiter.check(f"nurse-call:{p.user_id}", 20, 600)
-    pt = await db.get(Patient, body.patient_id, with_for_update=True)  # two nurses, one call
+    await scheduler.one_at_a_time(db, body.patient_id)  # two nurses, or a nurse and the AI: one call
+    pt = await db.get(Patient, body.patient_id)
     if pt is None:
         raise HTTPException(404, "Patient not found")
     first = pt.full_name.split()[0]

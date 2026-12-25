@@ -166,8 +166,8 @@ export default async function MotherHomePage() {
 
           <Reveal delay={0.46} className="flex flex-col gap-gutter-md">
             <CallbackButton variant="primary" clinicPhone={support.facilityPhone} />
-            <Link href="/mother/support" className="w-full min-h-14 px-gutter-md rounded-full bg-surface-card text-primary flex items-center justify-center gap-2 font-label text-label-lg cl-soft-shadow border border-outline-variant/60 transition-transform duration-surface-enter hover:-translate-y-0.5">
-              <i className="bi bi-hospital" aria-hidden="true" /> Contact my hospital
+            <Link href="/mother/call/clinic" prefetch={false} className="w-full min-h-14 px-gutter-md rounded-full bg-surface-card text-primary flex items-center justify-center gap-2 font-label text-label-lg cl-soft-shadow border border-outline-variant/60 transition-transform duration-surface-enter hover:-translate-y-0.5">
+              <i className="bi bi-telephone-fill" aria-hidden="true" /> Call my clinic now
             </Link>
             <SoftCard className="flex flex-col gap-2">
               <div className="flex items-center justify-between">

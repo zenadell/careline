@@ -38,11 +38,49 @@ async def _eligibility(db, fu: FollowUp, patient: Patient | None) -> str:
     return ""
 
 
-async def on_a_call(db, patient_id) -> bool:
+async def one_at_a_time(db, patient_id) -> None:
+    """Many clicks, two nurses, or a nurse and this scheduler in the same moment: one after the other, until the transaction ends.
+    Always taken before the lock of the audit log."""
+    await db.execute(text("SELECT pg_advisory_xact_lock(7, hashtext(:p))"), {"p": str(patient_id)})
+
+
+async def live_call(db, patient_id) -> Call | None:
     """Her phone rings already, or she is talking. On 25 December three check-ins of one mother rang in the same second."""
-    return (await db.execute(select(Call.id).where(
+    return (await db.execute(select(Call).where(
         Call.patient_id == patient_id, Call.call_type != "family_alert", Call.status.in_(("ringing", "in_progress")),
-        Call.created_at > datetime.now(timezone.utc) - timedelta(hours=1)).limit(1))).first() is not None
+        Call.created_at > datetime.now(timezone.utc) - timedelta(hours=1)).order_by(Call.created_at.desc()).limit(1))).scalar_one_or_none()
+
+
+async def start(db, fu: FollowUp, patient: Patient, *, actor_type: str = "system", actor_id: str = "scheduler") -> tuple[Call, object]:
+    """Writes the call down. After the commit, `dial` makes it ring."""
+    telephony = get_telephony(await _whose_phone(db, fu, patient))
+    call = Call(hospital_id=fu.hospital_id, patient_id=fu.patient_id, follow_up_id=fu.id, direction="outbound",
+                call_type=fu.call_type, status="ringing", provider=telephony.name, language=patient.language)
+    db.add(call)
+    fu.status = "in_progress"
+    await db.flush()
+    if fu.reason == CALL_NOW or call.call_type == "family_alert":
+        voice_line.ring_at_once(call.id)
+    await audit.record(db, "call.dispatched", actor_type=actor_type, actor_id=actor_id,
+                       hospital_id=fu.hospital_id, entity_type="call", entity_id=call.id,
+                       details={"call_type": call.call_type, "provider": telephony.name})
+    return call, telephony
+
+
+async def dial(call: Call, telephony) -> bool:
+    try:
+        await telephony.place_call(call.id, call.call_type)
+        if telephony.name == "simulated":  # it rings on a page, which may be closed
+            push.ring(call.id, call.hospital_id)
+        state["dispatched"] += 1
+        return True
+    except Exception as e:  # mark failed, never crash the loop
+        log.exception("placing call %s failed", call.id)
+        async with transaction(TenantContext(hospital_id=call.hospital_id, scope="system")) as db:
+            failed, fu = await db.get(Call, call.id), await db.get(FollowUp, call.follow_up_id)
+            failed.status, failed.outcome = "failed", "dispatch_error"
+            fu.status, fu.last_error = "failed", type(e).__name__
+        return False
 
 
 async def close_unfinished(ring_minutes: int) -> None:
@@ -78,6 +116,8 @@ async def run_once(limit: int = 20) -> int:
     for fu_id, hospital_id in claimed:
         async with transaction(TenantContext(hospital_id=hospital_id, scope="system")) as db:
             fu = await db.get(FollowUp, fu_id)
+            if fu.call_type == "checkin":
+                await one_at_a_time(db, fu.patient_id)
             patient = await db.get(Patient, fu.patient_id)
             problem = await _eligibility(db, fu, patient)
             if problem:
@@ -86,34 +126,14 @@ async def run_once(limit: int = 20) -> int:
                                    hospital_id=hospital_id, entity_type="follow_up", entity_id=fu.id,
                                    details={"reason": problem})
                 continue
-            if fu.call_type == "checkin" and await on_a_call(db, patient.id):  # after that call it may not be needed any more
-                fu.status, fu.scheduled_at, fu.last_error = "scheduled", datetime.now(timezone.utc) + THEN_LATER, "she was on another call"
+            if fu.call_type == "checkin" and await live_call(db, patient.id):
+                if fu.reason == CALL_NOW:  # a nurse wanted her on the phone, and she is
+                    fu.status, fu.last_error = "cancelled", "she was on another call"
+                else:  # after that call it may not be needed any more
+                    fu.status, fu.scheduled_at, fu.last_error = "scheduled", datetime.now(timezone.utc) + THEN_LATER, "she was on another call"
                 continue
-            telephony = get_telephony(await _whose_phone(db, fu, patient))
-            call = Call(hospital_id=hospital_id, patient_id=fu.patient_id, follow_up_id=fu.id, direction="outbound",
-                        call_type=fu.call_type, status="ringing", provider=telephony.name, language=patient.language)
-            db.add(call)
-            fu.status = "in_progress"
-            await db.flush()
-            call_id, call_type = call.id, call.call_type
-            if fu.reason == CALL_NOW or call_type == "family_alert":
-                voice_line.ring_at_once(call_id)
-            await audit.record(db, "call.dispatched", actor_type="system", actor_id="scheduler",
-                               hospital_id=hospital_id, entity_type="call", entity_id=call.id,
-                               details={"call_type": call_type, "provider": telephony.name})
-        try:
-            await telephony.place_call(call_id, call_type)
-            if telephony.name == "simulated":  # it rings on a page, which may be closed
-                push.ring(call_id, hospital_id)
-            placed += 1
-        except Exception as e:  # mark failed, never crash the loop
-            log.exception("placing call %s failed", call_id)
-            async with transaction(TenantContext(hospital_id=hospital_id, scope="system")) as db:
-                call = await db.get(Call, call_id)
-                call.status, call.outcome = "failed", "dispatch_error"
-                fu = await db.get(FollowUp, fu_id)
-                fu.status, fu.last_error = "failed", type(e).__name__
-    state["dispatched"] += placed
+            call, telephony = await start(db, fu, patient)
+        placed += await dial(call, telephony)
     return placed
 
 

@@ -386,7 +386,8 @@ async def test_the_clinic_calls_and_the_mother_answers(client, nurse, monkeypatc
 
     placed = await nurse.post(f"{H}/patients/{pid}/call-now")
     assert placed.status_code == 201
-    assert (await nurse.post(f"{H}/patients/{pid}/call-now")).status_code == 409  # already ringing: no second call
+    again = await nurse.post(f"{H}/patients/{pid}/call-now")  # already ringing: no second call, but the one that is there
+    assert again.status_code == 200 and again.json() == {"call_id": placed.json()["call_id"], "already": True}
     assert (await her.get(M)).json() == {"ringing": True, "nurse": None}
     assert (await someone_else.get(M)).json() == {"ringing": False, "nurse": None}
     assert (await someone_else.post(f"{M}/answer")).status_code == 409

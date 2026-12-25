@@ -54,7 +54,7 @@ actions, so you can hide buttons the user can't use.
 | Delivery | `POST /patients/{id}/delivery {delivery_date}` (switches to postnatal checks) |
 | Appointments | `GET /appointments?from=&to=&status=`, `PATCH /appointments/{id} {date?, time?, status?: attended\|missed}` (moving a visit moves its reminder call) |
 | Follow-ups | `GET /follow-ups?status=` (one status, or several separated by commas: `scheduled,dispatching,in_progress`), `POST /patients/{id}/follow-ups {scheduled_at, reason?, assigned_to?}`, `POST /follow-ups/{id}/cancel` |
-| Call now | `POST /patients/{id}/call-now` (rings at once) |
+| Call now | `POST /patients/{id}/call-now` rings at once and answers 201 with `call_id`. Clicking again is safe: while she is being called or is talking it answers 200 with that same `call_id` and `already: true`. 409: she did not agree to automated calls, is not active, or a nurse is on the phone with her. 429: 10 calls to her, or 30 by this nurse, in 10 minutes. 503: the call could not be started, nothing rang. Show `detail` |
 | Call history and summary | `GET /calls`, `GET /calls/{id}` (transcript, symptoms, rules-engine result; `getting_ready: true` while the voice agent wakes up on its server and her phone does not ring yet) |
 | Alert centre | `GET /alerts?status=active\|resolved\|all` (red first, oldest first) |
 | Alert review | `GET /alerts/{id}`, `POST /alerts/{id}/notes {text}` (progress notes, cannot be edited or deleted), `POST /alerts/{id}/acknowledge`, `POST /alerts/{id}/assign {user_id}`, `POST /alerts/{id}/resolve {action, note}` |
@@ -95,7 +95,8 @@ from_facility, waiting_seconds}]`: women in danger whom nobody has yet. `need: "
 `POST /phone/join/{alert_id}` gives the pass for that same call (409: a colleague was faster, or she is not on the line any more);
 `need: "call"` = her call is over: acknowledge the alert and `POST /phone/call`. `rings: false` = a nurse here has taken the case and has not
 talked to her yet. A row with `from_facility` is a patient of another hospital whose nurses did not react (`patient_id` is null).
-`GET|PUT /phone/ring` lets this computer or phone ring while CareLine is closed, like for the mother and the family.
+`GET|PUT /phone/ring` lets this computer or phone ring while CareLine is closed, like for the mother and the family: for a woman in danger,
+and when a patient calls the clinic. `with_ai [{call_id, patient_id, name}]` in `GET /phone`: patients who called and are talking to the AI.
 
 **Callback requests:** an alert with `source: "callback_request"` was raised by the mother from her portal, not by a
 call. Its `call_id`, and `call` and `assessment` on the detail, are `null`; her words are in `request_reason`.
@@ -135,11 +136,11 @@ Facility sign-up (public): `POST /api/v1/hospitals/register` creates a *pending*
 The made-up demo numbers (+234 800 000 0xxx) get no SMS. They open with `CARELINE_DEMO_CODE`.
 
 `GET /me` (her pregnancies, next visits, next call, calls in plain language, what to do in an emergency),
-`POST /callback-request {reason?}` (raises an amber alert for staff), `GET /profile`, `PATCH /profile {language}` (she can
+`POST /callback-request {reason?, could_not_call?}` (raises an amber alert for staff; `could_not_call: true` when she pressed a call button and the page could not start the call: the nurses are asked to ring her now), `GET /profile`, `PATCH /profile {language}` (she can
 change only her call language; the clinic changes phone, address and emergency contact). She sees only records
 registered to her own phone number, across hospitals.
 
-Help, day or night: `POST /call/help` ("I need help now": opens an emergency call and gives the pass to join it),
+Help, day or night: `POST /call/help` ("I need help now" and "Call my clinic"; tapping again gives the same call: opens an emergency call and gives the pass to join it),
 `POST /call/where {latitude, longitude}` (only after she agreed to share it), `GET /help` (what CareLine is doing for her
 right now: which hospital, whether her family is coming (`family` can also be `talking`, or `silent`: nothing rings at their side), whether a
 nurse has her case, and `also_asked`: the other hospitals that ring).

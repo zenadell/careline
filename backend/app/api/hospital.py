@@ -8,7 +8,7 @@ import uuid
 from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from sqlalchemy import and_, case, exists, func, or_, select
+from sqlalchemy import and_, case, exists, func, or_, select, true
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,7 +49,7 @@ from ..schemas import (
     StaffIn,
     StaffUpdateIn,
 )
-from ..security import ROLE_PERMISSIONS, Principal, client_ip, hospital_user, new_password, require, reset_password
+from ..security import ROLE_PERMISSIONS, Principal, client_ip, hospital_user, limiter, new_password, require, reset_password
 from ..services import appointments as visits
 from ..services import audit, call_settings, case_report, clinical, enrol, reports, scheduler, voice_line
 from ..services import help as getting_help
@@ -466,24 +466,39 @@ async def schedule_follow_up(patient_id: uuid.UUID, body: FollowUpIn, request: R
     at = body.scheduled_at if body.scheduled_at.tzinfo else body.scheduled_at.replace(tzinfo=LAGOS)
     if at < datetime.now(timezone.utc) - timedelta(minutes=5):
         raise HTTPException(422, "Choose a time in the future")
-    fu, pt = await _schedule(db, p, request, patient_id, at, body.reason, body.assigned_to)
+    await scheduler.one_at_a_time(db, patient_id)
+    same = (await db.execute(select(FollowUp, Patient).join(Patient, Patient.id == FollowUp.patient_id).where(
+        FollowUp.patient_id == patient_id, FollowUp.status == "scheduled", FollowUp.scheduled_at == at, FollowUp.created_by == p.user_id,
+        FollowUp.reason == (body.reason or "Scheduled by staff"),
+        FollowUp.assigned_to == body.assigned_to if body.assigned_to else true(),
+        FollowUp.created_at > datetime.now(timezone.utc) - timedelta(minutes=2)).limit(1))).first()
+    fu, pt = same or await _schedule(db, p, request, patient_id, at, body.reason, body.assigned_to)  # a second click: the same call
     return _followup_row(fu, pt.full_name, pt.hospital_number)
 
 
 @router.post("/patients/{patient_id}/call-now", status_code=201)
-async def call_now(patient_id: uuid.UUID, request: Request, p: Principal = Depends(require("followups:write"))):
-    # The follow-up is committed in its own transaction first, so the scheduler (which takes the
-    # audit lock in its own transactions) can claim it right away. Doing this from the request's
-    # transaction, or from a background task that runs before that transaction ends, deadlocks.
+async def call_now(patient_id: uuid.UUID, request: Request, response: Response, p: Principal = Depends(require("followups:write"))):
+    """However often this is clicked, and by however many people: one call. A further click answers 200 with the call that is there."""
+    limiter.check(f"call-now-clicks:{p.user_id}", 60, 60)
+    # The request and the call are written down together, under her lock. Nothing is left waiting that could ring her later, and nothing
+    # depends on the clocks of this server and of the database being the same.
     async with transaction(TenantContext(hospital_id=p.hospital_id)) as db:
-        if await scheduler.on_a_call(db, patient_id):
-            raise HTTPException(409, "This patient is being called already. See the Calls page.")
+        await scheduler.one_at_a_time(db, patient_id)
+        first = (await _patient_or_404(db, patient_id)).full_name.split()[0]
+        if there := await scheduler.live_call(db, patient_id):
+            if there.nurse_id:
+                raise HTTPException(409, f"A nurse is on the phone with {first} now.")
+            response.status_code = 200
+            return {"call_id": str(there.id), "already": True}
+        limiter.check(f"call-now:{patient_id}", 10, 600, f"{first} was called 10 times in 10 minutes. Please wait a little before you call her again.")
+        limiter.check(f"call-now-by:{p.user_id}", 30, 600, "You started 30 calls in 10 minutes. Please wait a little.")
         fu, pt = await _schedule(db, p, request, patient_id, datetime.now(timezone.utc), scheduler.CALL_NOW)
+        fu.attempts = 1
+        call, telephony = await scheduler.start(db, fu, pt, actor_type="user", actor_id=str(p.user_id))
         row = _followup_row(fu, pt.full_name, pt.hospital_number)
-    await scheduler.run_once()
-    async with transaction(TenantContext(hospital_id=p.hospital_id)) as db:
-        call_id = (await db.execute(select(Call.id).where(Call.follow_up_id == uuid.UUID(row["id"])))).scalar()
-    return row | {"call_id": str(call_id) if call_id else None}  # null when blocked, e.g. no consent
+    if not await scheduler.dial(call, telephony):
+        raise HTTPException(503, f"The call could not be started, so {first}'s phone did not ring. Please try again in a minute.")
+    return row | {"call_id": str(call.id), "already": False}
 
 
 @router.post("/follow-ups/{follow_up_id}/cancel")

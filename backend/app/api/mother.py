@@ -30,7 +30,7 @@ from ..models import (
 from ..rules.pregnancy import gestational_weeks
 from ..schemas import CallbackRequestIn, MotherOtpRequestIn, MotherProfileIn, OtpVerifyIn, PhonePositionIn, PregnancyIn, RingIn, SignUpIn
 from ..security import Principal, clear_session_cookies, client_ip, limiter, mother
-from ..services import audit, call_settings, enrol, invite, nurse_calls, push, sign_in, webcall
+from ..services import audit, call_settings, enrol, invite, nurse_calls, push, scheduler, sign_in, webcall
 from ..services import help as getting_help
 from ..services.appointments import LAGOS, hhmm
 from ..services.clinical import patient_facing_summary
@@ -139,20 +139,28 @@ async def decline_call(p: Principal = Depends(mother), db: AsyncSession = Depend
 
 @router.post("/call/help")
 async def call_for_help(p: Principal = Depends(mother), db: AsyncSession = Depends(get_db, scope="function")):
-    """The emergency line, from her own app: no number to dial. Her clinic or the AI picks up, as the clinic has chosen."""
-    limiter.check(f"help:{p.mother_index}", 12, 600)
+    """"I need help now" and "Call my clinic", from her own app: no number to dial. Her clinic or the AI picks up, as the clinic has chosen.
+    However often she taps, it is one call."""
+    limiter.check(f"help-taps:{p.mother_index}", 60, 60)
     pt = await _active_record(db)
     await apply_context(db, TenantContext(hospital_id=pt.hospital_id, scope="service"))
+    await scheduler.one_at_a_time(db, pt.id)
+
+    async def ai_pass(call: Call) -> dict:
+        return webcall.join_pass((await call_settings.load(db)).agent_place, str(call.id),
+                                 {"call_id": str(call.id), "call_type": "emergency", "web": True})
+    if call := await nurse_calls.she_is_calling(db, pt.id):
+        return nurse_calls.her_pass(call) if call.rings_clinic_until else await ai_pass(call)
+    limiter.check(f"help:{p.mother_index}", 12, 600)
     call = Call(hospital_id=pt.hospital_id, patient_id=pt.id, direction="inbound", call_type="emergency", status="ringing",
                 provider="simulated", caller_phone=pt.phone, language=pt.language)
     db.add(call)
     await db.flush()
     await audit.record(db, "call.inbound", actor_type="mother", actor_id=p.session_id, hospital_id=pt.hospital_id,
                        entity_type="call", entity_id=call.id, details={"from": "app"})
-    if nurse_calls.rings_at_clinic(await db.get(Hospital, pt.hospital_id)):
+    if await nurse_calls.rings_at_clinic(await db.get(Hospital, pt.hospital_id)):
         return await nurse_calls.ring_clinic(db, call)
-    return webcall.join_pass((await call_settings.load(db)).agent_place, str(call.id),
-                             {"call_id": str(call.id), "call_type": "emergency", "web": True})
+    return await ai_pass(call)
 
 
 @router.post("/call/where")
@@ -190,6 +198,7 @@ async def help_on_the_way(p: Principal = Depends(mother), db: AsyncSession = Dep
 
 
 CALLBACK_MINUTES = 30
+COULD_NOT_CALL = "She pressed the call button, but her phone could not start the call (its microphone may be blocked). Ring her now."
 
 
 async def _her_records(db: AsyncSession) -> list[Patient]:
@@ -277,17 +286,18 @@ async def invite_family(request: Request, p: Principal = Depends(mother), db: As
 async def callback_request(request: Request, body: CallbackRequestIn | None = None, p: Principal = Depends(mother),
                            db: AsyncSession = Depends(get_db, scope="function")):
     """Raises an amber alert, so the request sits in the same queue staff already watch."""
-    limiter.check(f"callback:{p.mother_index}", 5, 3600)
+    reason, could_not_call = (body.reason, body.could_not_call) if body else ("", False)
+    limiter.check(f"callback:{could_not_call}:{p.mother_index}", 30 if could_not_call else 5, 3600)
     pt = await _active_record(db)
     # Her row (found through RLS) decides the facility; the request is then written inside it.
     await apply_context(db, TenantContext(hospital_id=pt.hospital_id, scope="service"))
     await db.execute(select(Patient.id).where(Patient.id == pt.id).with_for_update())  # two taps, one request
-    reason = body.reason if body else ""
     alert = (await db.execute(select(Alert).where(Alert.patient_id == pt.id, Alert.source == "callback_request",
                                                   Alert.status != "resolved"))).scalars().first()
     if alert is None:
         alert = Alert(hospital_id=pt.hospital_id, patient_id=pt.id, source="callback_request", severity="amber",
-                      explanation=["Nurse callback requested: the patient asked for a call back from her phone portal."],
+                      explanation=[COULD_NOT_CALL if could_not_call else
+                                   "Nurse callback requested: the patient asked for a call back from her phone portal."],
                       request_reason=reason or None)
         db.add(alert)
         await db.flush()
@@ -295,8 +305,11 @@ async def callback_request(request: Request, body: CallbackRequestIn | None = No
                             recipient="facility_staff", status="sent"))
         await audit.record(db, "alert.callback_requested", actor_type="mother", actor_id=p.session_id,
                            hospital_id=pt.hospital_id, entity_type="alert", entity_id=alert.id, ip=client_ip(request))
-    elif reason:
-        alert.request_reason = "\n".join(x for x in (alert.request_reason, reason) if x)[-2000:]
+    else:
+        if reason:
+            alert.request_reason = "\n".join(x for x in (alert.request_reason, reason) if x)[-2000:]
+        if could_not_call:  # more urgent than what she asked before, also if a nurse has seen that already
+            alert.explanation, alert.status = [COULD_NOT_CALL, *(x for x in alert.explanation if x != COULD_NOT_CALL)], "open"
     return {"ok": True, "expected_within_minutes": CALLBACK_MINUTES,
             "message": "If you have a danger sign, do not wait for this call. Press \"I need help now\": your clinic or CareLine picks up."}
 

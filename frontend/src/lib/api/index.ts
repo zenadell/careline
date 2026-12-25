@@ -449,8 +449,7 @@ export async function getMotherProfile(): Promise<{ profile: MotherProfile; lang
 export async function getMotherSupport(): Promise<MotherSupport> {
   const { rec, guidance, careLinePhone } = await motherRecord();
   return {
-    // Until a CareLine number is set up, this button rings the clinic.
-    careLinePhone: careLinePhone ?? rec?.facility.phone ?? "",
+    careLinePhone: careLinePhone ?? "",
     facilityName: rec?.facility.name ?? "Your clinic",
     facilityAddress: rec?.facility.address ?? "",
     facilityPhone: rec?.facility.phone ?? "",

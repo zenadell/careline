@@ -253,6 +253,13 @@ export interface BRinging {
   seconds_left: number;
 }
 
+/** She called, and the AI has the call: nobody at the clinic picked up, or the clinic lets the AI answer. */
+export interface BWithAi {
+  call_id: string;
+  patient_id: string;
+  name: string;
+}
+
 /** A woman in danger who needs a nurse now. `join`: she is on the line with the AI. `call`: her call is over, and nobody has her. */
 export interface BWanted {
   alert_id: string;

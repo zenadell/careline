@@ -15,7 +15,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, text
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import TenantContext, after_commit, transaction
@@ -32,6 +32,7 @@ GONE = 4  # looks without one of them. On bad internet somebody can be away for 
 CONNECTS_WITHIN = 45
 OVER = ("completed", "no_answer", "failed")
 KIND = "nurse"
+SECOND_TAP = timedelta(seconds=6)
 
 _screens: dict[uuid.UUID, float] = {}
 
@@ -41,8 +42,22 @@ def at_a_screen(hospital_id: uuid.UUID) -> None:
     _screens[hospital_id] = time.monotonic()
 
 
-def rings_at_clinic(h: Hospital) -> bool:
-    return h.answers == "nurse" and time.monotonic() - _screens.get(h.id, -AT_A_SCREEN) < AT_A_SCREEN
+async def rings_at_clinic(h: Hospital) -> bool:
+    """Somebody there can hear it: a dashboard is open, or a nurse's computer or phone rings while CareLine is closed."""
+    if h.answers != "nurse":
+        return False
+    return time.monotonic() - _screens.get(h.id, -AT_A_SCREEN) < AT_A_SCREEN or await push.a_nurse_can_be_rung(h.id)
+
+
+async def _ring_closed_pages(call_id: uuid.UUID, hospital_id: uuid.UUID) -> None:
+    rang = await push.tell_nurses({hospital_id}, "calling")
+    while rang:
+        await asyncio.sleep(LOOKS)
+        async with transaction(TenantContext(hospital_id=hospital_id, scope="system")) as db:
+            call = await db.get(Call, call_id)
+        if call is None or call.status != "ringing" or call.rings_clinic_until is None:
+            await push.tell_nurses(rang, "over")
+            return
 
 
 async def ring_clinic(db: AsyncSession, call: Call) -> dict:
@@ -52,7 +67,27 @@ async def ring_clinic(db: AsyncSession, call: Call) -> dict:
     if (await call_settings.load(db)).agent_place == "server":
         voice_line.in_background(voice_line.wake())  # if nobody picks up, she should not wait for the AI to wake up as well
     _follow(db, call)
-    return webcall.talk_pass(str(call.id), webcall.HER) | {"rings_for": RINGS_FOR}
+    call_id, hospital_id = call.id, call.hospital_id
+
+    async def also_closed_pages() -> None:
+        voice_line.in_background(_ring_closed_pages(call_id, hospital_id))
+    after_commit(db, also_closed_pages)
+    return her_pass(call)
+
+
+def her_pass(call: Call) -> dict:
+    left = (call.rings_clinic_until - datetime.now(timezone.utc)).total_seconds()
+    return webcall.talk_pass(str(call.id), webcall.HER) | {"rings_for": max(1, round(left))}
+
+
+async def she_is_calling(db: AsyncSession, patient_id: uuid.UUID) -> Call | None:
+    """Her own call, while it rings at the clinic. A second tap on the button, or her page loaded again, comes back to it. When the AI has it,
+    only a second tap does: if she calls again later, something is wrong with the first call, and she gets a new one."""
+    now = datetime.now(timezone.utc)
+    return (await db.execute(select(Call).where(
+        Call.patient_id == patient_id, Call.direction == "inbound", Call.provider == "simulated", Call.status == "ringing",
+        or_(Call.rings_clinic_until > now, and_(Call.rings_clinic_until.is_(None), Call.created_at > now - SECOND_TAP)))
+        .order_by(Call.created_at.desc()).limit(1).with_for_update())).scalar_one_or_none()
 
 
 async def ring_her(db: AsyncSession, call: Call) -> dict:

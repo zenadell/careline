@@ -7,7 +7,7 @@ import { useCareLineCall } from "@/components/mother/useCareLineCall";
 import { Icon } from "@/components/ui/Icon";
 import { button, field } from "@/components/ui/button";
 import { acknowledgeAlert, callsAtTheClinic, joinHerCall, letAiAnswer, nurseHangsUp, pickUp, ringPatient, saveCallNote } from "@/lib/api/actions";
-import type { BRinging, BWanted } from "@/lib/api/backend";
+import type { BRinging, BWanted, BWithAi } from "@/lib/api/backend";
 import { ApiError, errorMessage } from "@/lib/api/errors";
 
 const CALL_HER = "careline:call-her";
@@ -39,6 +39,7 @@ const CARD = "fixed bottom-4 right-4 left-4 sm:left-auto sm:w-96 z-50 cl-card !r
 export function ClinicPhone() {
   const [ringing, setRinging] = useState<(BRinging & { until: number })[]>([]);
   const [wanted, setWanted] = useState<BWanted[]>([]);
+  const [withAi, setWithAi] = useState<BWithAi[]>([]);
   const [notNow, setNotNow] = useState<Record<string, number>>({}); // alert -> when it rings again
   // callId: her own call, that rang here. alertId: she is on the line with the AI, and the nurse joins them
   const [talk, setTalk] = useState<{ with: Patient; callId?: string; alertId?: string } | null>(null);
@@ -58,12 +59,14 @@ export function ClinicPhone() {
           setSignedOut(false);
           setRinging(r.ringing.map((c) => ({ ...c, until: Date.now() + c.seconds_left * 1000 })));
           setWanted(r.wanted);
+          setWithAi(r.with_ai ?? []); // missing while a new version goes online: this page can be newer than the backend
           setNotNow((all) => (Object.values(all).some((t) => t < Date.now()) ? Object.fromEntries(Object.entries(all).filter(([, t]) => t >= Date.now())) : all));
         },
         (e) => {
           if (!live) return;
           setRinging([]);
           setWanted([]);
+          setWithAi([]);
           setSignedOut(e instanceof ApiError && e.status === 401);
         },
       );
@@ -123,6 +126,22 @@ export function ClinicPhone() {
         <p className="text-body-md text-on-surface">You are signed out, because nobody used this page for a while. Patients’ calls do not ring here now: CareLine’s AI answers them.</p>
         <Link href="/login" className={button.primary}>Sign in again</Link>
       </div>
+    );
+  }
+  const talking = withAi[0];
+  if (talking) {
+    return (
+      <Link href={`/calls?call=${talking.call_id}`} role="status" className={`${CARD} !flex-row items-center !gap-3 !p-4 hover:!border-primary`}>
+        <span className="w-10 h-10 shrink-0 rounded-full bg-primary text-on-primary flex items-center justify-center">
+          <Icon name="call" size={20} />
+        </span>
+        <span className="min-w-0">
+          <span className="block font-label text-label-lg text-on-surface">{talking.name} called</span>
+          <span className="block text-body-sm text-text-secondary">
+            CareLine’s AI is talking to her now.{withAi.length > 1 && ` ${withAi.length - 1} more on the line.`} <span className="text-primary underline">See the call</span>
+          </span>
+        </span>
+      </Link>
     );
   }
   return null;
@@ -196,7 +215,7 @@ function Ringing({ call, more, canTalk, onPickUp, onLetAi }: { call: BRinging & 
         <div className="min-w-0">
           <p className="font-headline text-headline-md text-on-surface">{call.name}</p>
           <p className="text-body-md text-text-secondary">
-            is calling for help{call.weeks !== null && ` • ${call.weeks} weeks pregnant`}
+            is calling the clinic{call.weeks !== null && ` • ${call.weeks} weeks pregnant`}
           </p>
         </div>
       </div>
