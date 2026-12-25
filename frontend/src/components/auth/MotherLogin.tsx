@@ -10,7 +10,7 @@ import { AuthButton, AuthField, AuthSelect } from "./AuthField";
 import { useStraightIn } from "./useStraightIn";
 
 const RELATIONS = ["Husband", "Mother", "Sister", "Brother", "Friend", "Neighbour", "Other"];
-const SEND_AGAIN_AFTER = 30; // seconds
+const SEND_AGAIN_AFTER = 60; // seconds
 
 type Details = { full_name: string; clinic_id: string; contact_name: string; relationship: string; contact_phone: string; agrees: boolean };
 const EMPTY: Details = { full_name: "", clinic_id: "", contact_name: "", relationship: "", contact_phone: "", agrees: false };

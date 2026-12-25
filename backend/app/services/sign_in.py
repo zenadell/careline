@@ -21,7 +21,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
-from ..crypto import blind_index, constant_time_equals, hash_token, mask_phone, new_otp, phone_index
+from ..crypto import blind_index, constant_time_equals, hash_token, new_otp, phone_index
 from ..db import TenantContext, at_hospital, transaction
 from ..models import MotherOtp, Patient
 from ..security import client_ip, create_session, limiter
@@ -71,19 +71,19 @@ async def ask(db: AsyncSession, request: Request, portal: str, phone: str, *, ne
         raise HTTPException(422, "No SMS can reach this number. Please use your own phone number.")
     if not demo:
         if not sms.can_send_codes():
-            log.error("somebody wants to sign in, but no SMS sender is set (CARELINE_TWILIO_*)")
+            log.error("somebody wants to sign in, but no SMS service is set (CARELINE_VERIFYNOW_TOKEN)")
             raise HTTPException(503, "We cannot send codes by SMS just now. Please try again later.")
         today = (await db.execute(select(func.count()).select_from(MotherOtp).where(
             MotherOtp.created_at > _now() - timedelta(days=1)))).scalar_one()
         if today >= s.sms_codes_per_day:
             log.error("the limit of %s sign-in codes a day is reached (CARELINE_SMS_CODES_PER_DAY)", s.sms_codes_per_day)
             raise HTTPException(503, "We cannot send more codes today. Please try again tomorrow.")
-        code = new_otp()
         try:
-            kept = await sms.send_code(phone, code)
+            kept = await sms.send_code(phone)
         except sms.SmsError as e:
-            log.error("no sign-in code to %s: %s", mask_phone(phone), e)
-            if e.code == sms.TOO_MANY:
+            if e.code == sms.STILL_GOOD:
+                raise HTTPException(429, "We sent a code to this phone a moment ago. Wait a minute, then ask for a new one.") from None
+            if e.code in sms.TOO_MANY:
                 raise HTTPException(429, "This phone was sent too many codes. Wait ten minutes, then try again.") from None
             if e.code in sms.NOT_THIS_NUMBER:
                 raise HTTPException(503, "Your number is fine, but we cannot send an SMS to it yet. That is our fault, not yours.") from None
@@ -112,9 +112,9 @@ async def check(db: AsyncSession, request: Request, response: Response, portal: 
             RETURNING id, code_hash"""), {"i": idx, "tries": TRIES})).first()
     if row is None:
         raise HTTPException(400, "This code has expired or was tried too often. Ask for a new one.")
-    if row.code_hash == sms.BY_TWILIO:
+    if sms.by_service(row.code_hash):
         try:
-            ok = await sms.code_is_right(phone, code)
+            ok = await sms.code_is_right(row.code_hash, phone, code)
         except sms.SmsError as e:
             log.error("a sign-in code could not be checked: %s", e)
             raise HTTPException(503, "We could not check the code just now. Try again in a minute.") from None

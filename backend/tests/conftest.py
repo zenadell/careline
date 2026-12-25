@@ -15,7 +15,7 @@ os.environ.update({
     "CARELINE_CALL_LOG_DIR": "",  # a developer may have it on
     # No test may ever send a real SMS.
     "CARELINE_TWILIO_ACCOUNT_SID": "", "CARELINE_TWILIO_AUTH_TOKEN": "", "CARELINE_TWILIO_VERIFY_SID": "",
-    "CARELINE_TWILIO_FROM": "", "CARELINE_SENDCHAMP_KEY": "", "CARELINE_DEMO_CODE": "",
+    "CARELINE_TWILIO_FROM": "", "CARELINE_VERIFYNOW_TOKEN": "", "CARELINE_DEMO_CODE": "",
 })
 
 import asyncpg  # noqa: E402

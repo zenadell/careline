@@ -43,9 +43,9 @@ Set a secret with `railway variable set NAME --stdin --service backend`, so that
 
 A mother makes her account and signs in with a code sent to her phone. One of these services sends it:
 
-- **Sendchamp** (sendchamp.com, Nigerian, paid in naira) sends to every Nigerian number, so this is the one for real mothers. One value
-  connects it: `CARELINE_SENDCHAMP_KEY`, the public access key from its settings page. It also sends the red alerts to the clinics.
-- **Twilio Verify** is used when Sendchamp is not set or does not take the message. Three values: Account SID, Auth Token, and the Verify
+- **Message Central VerifyNow** (console.messagecentral.com) sends to every number and needs no approved sender name. New accounts get
+  free test credits. One value connects it: `CARELINE_VERIFYNOW_TOKEN`, from Developer Guide > API Credentials.
+- **Twilio Verify** is used when VerifyNow is not set or does not take the message. Three values: Account SID, Auth Token, and the Verify
   Service SID (`VA…`). A free trial sends 40 codes, **only to numbers confirmed at Twilio**; for everybody the account must be upgraded.
 
 Her family needs no code: she sends them a link from her own phone.
