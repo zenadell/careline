@@ -166,9 +166,18 @@ async def test_demo_numbers_cost_nothing_and_open_with_the_demo_code(client, twi
     assert (await c.post(f"{M}/verify", {"phone": amaka, "code": "246811"}, csrf=False)).status_code == 400
     assert (await c.post(f"{M}/verify", {"phone": amaka, "code": "246810"}, csrf=False)).status_code == 200
     assert twilio.asked == []
+    # Many people at once with the same number and code, also on a development computer, and it is never in the answer.
+    monkeypatch.setattr(s, "env", "dev")
+    monkeypatch.setattr(s, "demo_code", "000000")
+    people = [client() for _ in range(4)]
+    for one in people:
+        r = await one.post(f"{M}/request", {"phone": amaka}, csrf=False)
+        assert r.status_code == 202 and "000000" not in r.text and "dev_code" not in r.json()
+    for one in people:
+        assert (await one.post(f"{M}/verify", {"phone": amaka, "code": "000000"}, csrf=False)).status_code == 200
     # It opens made-up numbers only, never a real one.
     assert (await c.post(f"{M}/request", NEW, csrf=False)).status_code == 202
-    assert (await c.post(f"{M}/verify", {"phone": NEW["phone"], "code": "246810"}, csrf=False)).status_code == 400
+    assert (await c.post(f"{M}/verify", {"phone": NEW["phone"], "code": "000000"}, csrf=False)).status_code == 400
 
 
 @pytest.mark.parametrize("down, status", [(False, "sent"), (True, "failed")])

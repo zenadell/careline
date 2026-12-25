@@ -51,6 +51,7 @@ def proves(proof: str, phone: str) -> bool:
     return until.isdigit() and int(until) > time.time() and constant_time_equals(proof, _proof(phone_index(phone), int(until)))
 
 
+MANY = 60  # tries at a made-up number: the judges and the stage share them
 NOT_REGISTERED = {
     "mother": "This number is not registered on CareLine. Create your account first.",
     "family": "This number is not registered on CareLine. The mother has to name it as her contact first. Or ask her to send you her link."}
@@ -65,8 +66,8 @@ async def ask(db: AsyncSession, request: Request, portal: str, phone: str, *, ne
         raise HTTPException(404, NOT_REGISTERED[portal])
     if known and new:
         raise HTTPException(409, "This number already has an account. Sign in with it.")
-    limiter.check(f"otp-phone:{idx}", 3, 600)
     demo = sms.is_demo_number(phone)
+    limiter.check(f"otp-phone:{idx}", MANY if demo else 3, 600)
     if demo and s.is_prod and not s.demo_code:
         raise HTTPException(422, "No SMS can reach this number. Please use your own phone number.")
     if not demo:
@@ -91,22 +92,24 @@ async def ask(db: AsyncSession, request: Request, portal: str, phone: str, *, ne
             if e.code in sms.NOT_THIS_NUMBER:
                 raise HTTPException(503, "Your number is fine, but we cannot send an SMS to it yet. That is our fault, not yours.") from None
             raise HTTPException(502, "We could not send an SMS to this number. Check the number and try again.") from None
-    await db.execute(update(MotherOtp).where(MotherOtp.phone_index == idx, MotherOtp.consumed_at.is_(None)).values(consumed_at=_now()))
-    if demo:
+    if not demo:  # several people may try the same demo number at once, all with the same code
+        await db.execute(update(MotherOtp).where(MotherOtp.phone_index == idx, MotherOtp.consumed_at.is_(None))
+                         .values(consumed_at=_now()))
+    else:
         code = s.demo_code or new_otp()
         kept = hash_token(code)
     db.add(MotherOtp(phone_index=idx, code_hash=kept,
                      expires_at=_now() + timedelta(minutes=s.otp_ttl_minutes)))
     out = {"by_sms": not demo, "message": "This is a demo number, so no SMS is sent. Type the demo code." if demo else
            "We sent a 6-digit code to your phone by SMS."}
-    return out | ({"dev_code": code} if demo and not s.is_prod else {})
+    return out | ({"dev_code": code} if demo and not s.is_prod and not s.demo_code else {})
 
 
 async def check(db: AsyncSession, request: Request, response: Response, portal: str, phone: str, code: str) -> dict:
     """Signs in, or says that this number has no account yet and gives the proof to make one."""
     idx = phone_index(phone)
     limiter.check(f"otp-verify-ip:{client_ip(request)}", 20, 600)
-    limiter.check(f"otp-verify-phone:{idx}", 6, 900)
+    limiter.check(f"otp-verify-phone:{idx}", MANY if sms.is_demo_number(phone) else 6, 900)
     # Count the attempt atomically in its own transaction, so it sticks even when we reject.
     async with transaction(TenantContext(scope="auth")) as tx:
         row = (await tx.execute(text("""

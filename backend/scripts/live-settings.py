@@ -44,7 +44,7 @@ def main() -> None:
         "CARELINE_BLIND_INDEX_KEY": key(),
         "CARELINE_VOICE_SERVICE_TOKEN": secrets.token_urlsafe(48),
         "CARELINE_DEMO_PASSWORD": f"CareLine-{secrets.token_urlsafe(9)}",
-        "CARELINE_DEMO_CODE": f"{secrets.randbelow(900_000) + 100_000}",  # opens the made-up demo numbers, which cannot get an SMS
+        "CARELINE_DEMO_CODE": "000000",  # opens the made-up demo numbers, which cannot get an SMS
         "PORT": "8000",
     } | old | {k: here[k] for k in COPIED if here.get(k)}
     if missing := [k for k in COPIED[:3] if not settings.get(k)]:
